@@ -130,7 +130,12 @@ func (p *Parser) RecoveryPoint(n NAL) (rp RecoveryPoint, ok bool, err error) {
 	}
 	rbsp, _ := p.unescape(n.Data, len(n.Data))
 	// Clause 7.3.2.3.1: payload type and size as runs of 0xFF and a last byte.
-	for i := 0; i < len(rbsp) && rbsp[i] != 0x80; {
+	// The messages end at rbsp_trailing_bits(), a last byte 0x80; 0x80 elsewhere
+	// is payload type 128.
+	for len(rbsp) > 0 && rbsp[len(rbsp)-1] == 0 {
+		rbsp = rbsp[:len(rbsp)-1]
+	}
+	for i := 0; i < len(rbsp) && !(rbsp[i] == 0x80 && i == len(rbsp)-1); {
 		var v [2]int
 		for k := range v {
 			for i < len(rbsp) && rbsp[i] == 0xff {

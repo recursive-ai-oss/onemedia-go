@@ -129,7 +129,13 @@ func (p *PPS) ScalingMatrix(s *SPS) ScalingMatrix {
 		}
 	}
 	if p.PicScalingMatrixPresent {
-		// Rule B: the heads keep the sequence's lists unless they are sent.
+		// Table 7-2: without lists in the sequence set, a head that is not
+		// sent falls back to the default list (rule A), not to the flat one.
+		// With them it keeps the sequence's list (rule B).
+		if !s.SeqScalingMatrixPresent {
+			m.List4x4[0], m.List4x4[3] = default4x4[0], default4x4[1]
+			m.List8x8[0], m.List8x8[1] = default8x8[0], default8x8[1]
+		}
 		p.ScalingLists.apply(&m)
 	}
 	return m
