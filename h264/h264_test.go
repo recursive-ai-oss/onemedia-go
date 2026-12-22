@@ -215,3 +215,33 @@ func FuzzStream(f *testing.F) {
 		}
 	})
 }
+
+// A set that stops inside vui_parameters() keeps the elements read in full and
+// the inferred values of the rest.
+func TestSPSCutInsideVUI(t *testing.T) {
+	var w writer
+	w.u(8, 77)
+	w.u(8, 0)
+	w.u(8, 30)
+	for _, v := range []uint32{0, 0, 2, 1} { // id, frame_num bits, type 2, references
+		w.ue(v)
+	}
+	w.u(1, 0)
+	w.ue(0)
+	w.ue(0)
+	w.u(4, 0b1101)  // frames only, 8x8 inference, no cropping, VUI
+	w.u(1, 1)       // aspect_ratio_info_present_flag
+	w.u(8, 1)       // square
+	w.u(3, 0)       // no overscan, signal type or chroma location
+	w.u(1, 1)       // timing_info_present_flag
+	w.u(16, 0x1234) // half of num_units_in_tick, then nothing
+	s, err := ParseSPS(w.nal(0x67))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := s.VUI
+	if !s.VUIParametersPresent || v.AspectRatioIDC != 1 || v.TimingInfoPresent || v.NumUnitsInTick != 0 ||
+		v.BitstreamRestriction || v.ColourPrimaries != 2 {
+		t.Errorf("VUI: %+v", v)
+	}
+}
