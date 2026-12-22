@@ -155,7 +155,11 @@ func (t *Tracker) initialLists(bSlice bool, out *[2]entries) {
 		if q.NonExisting && c.type0 {
 			continue
 		}
-		cnt := int64(q.orderCnt())
+		// PicOrderCnt of the reference entry: a field of a frame that is no
+		// longer marked is not part of it (clause 8.2.4.2.4).
+		entry := *q
+		entry.Fields = q.ShortTerm
+		cnt := int64(entry.orderCnt())
 		// List 0: what precedes, nearest first, then what follows. List 1 the
 		// other way round. In field decoding an equal count precedes.
 		if cnt < cur || field && cnt == cur {

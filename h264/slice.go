@@ -174,12 +174,13 @@ func (h *SliceHeader) HasMMCO5() bool {
 
 // StartsPicture reports whether h, following prev in decoding order, is the
 // first slice of another primary picture (clause 7.4.1.2.4). Redundant slices
-// never start one. The two fields of a frame are two pictures.
+// never start one. The two fields of a frame are two pictures. With a prev that
+// no Parser filled, h starts a picture.
 func (h *SliceHeader) StartsPicture(prev *SliceHeader) bool {
 	if h.RedundantPicCnt > 0 {
 		return false
 	}
-	if h.FrameNum != prev.FrameNum || h.PPSID != prev.PPSID || h.FieldPic != prev.FieldPic ||
+	if prev.SPS == nil || h.SPS == nil || h.FrameNum != prev.FrameNum || h.PPSID != prev.PPSID || h.FieldPic != prev.FieldPic ||
 		h.FieldPic && h.BottomField != prev.BottomField ||
 		(h.NALRefIDC == 0) != (prev.NALRefIDC == 0) || h.IDR() != prev.IDR() ||
 		h.IDR() && h.IDRPicID != prev.IDRPicID {

@@ -111,6 +111,98 @@ func tinyStream() []byte {
 	return out
 }
 
+// fieldStream is tinyStream's picture coded as fields: an IDR field pair, a
+// pair of P fields of which the second reorders its list and unmarks a field,
+// and a pair of non-reference B fields.
+func fieldStream() []byte {
+	var sps writer
+	sps.u(8, 77)
+	sps.u(8, 0)
+	sps.u(8, 30)
+	for _, v := range []uint32{0, 0, 0, 0, 3} { // id, frame_num bits, type 0, lsb bits, references
+		sps.ue(v)
+	}
+	sps.u(1, 0) // gaps
+	sps.ue(0)
+	sps.ue(0)
+	sps.u(5, 0b00100) // fields, no MBAFF, 8x8 inference, no cropping, no VUI
+	var pps writer
+	pps.ue(0)
+	pps.ue(0)
+	pps.u(2, 0)
+	for range 3 {
+		pps.ue(0)
+	}
+	pps.u(3, 0)
+	for range 3 {
+		pps.ue(0)
+	}
+	pps.u(3, 0)
+	out := []byte{}
+	add := func(n []byte) { out = append(append(out, 0, 0, 1), n...) }
+	add(sps.nal(0x67))
+	add(pps.nal(0x68))
+	const p, b, i = 0, 1, 2
+	for k, q := range []struct{ kind, frameNum, lsb uint32 }{
+		{i, 0, 0}, {p, 0, 1}, {p, 1, 8}, {p, 1, 9}, {b, 2, 4}, {b, 2, 5},
+	} {
+		idr, reference := k == 0, q.kind != b
+		var s writer
+		s.ue(0) // first_mb_in_slice
+		s.ue(q.kind)
+		s.ue(0)
+		s.u(4, q.frameNum)
+		s.u(1, 1)           // field_pic_flag
+		s.u(1, uint32(k%2)) // bottom_field_flag
+		if idr {
+			s.ue(0) // idr_pic_id
+		}
+		s.u(4, q.lsb)
+		if q.kind == b {
+			s.u(1, 1) // direct_spatial_mv_pred_flag
+		}
+		if q.kind != i {
+			s.u(1, 1) // num_ref_idx_active_override_flag
+			s.ue(3)
+			if q.kind == b {
+				s.ue(3)
+			}
+			if k == 3 {
+				s.u(1, 1) // ref_pic_list_modification_flag_l0
+				s.ue(0)
+				s.ue(1) // two back: the other parity of the frame before
+				s.ue(3)
+			} else {
+				s.u(1, 0)
+			}
+			if q.kind == b {
+				s.u(1, 0)
+			}
+		}
+		switch {
+		case idr:
+			s.u(2, 0)
+		case k == 3:
+			s.u(1, 1) // adaptive_ref_pic_marking_mode_flag
+			s.ue(1)
+			s.ue(1) // difference_of_pic_nums_minus1
+			s.ue(0)
+		case reference:
+			s.u(1, 0)
+		}
+		s.ue(0) // slice_qp_delta
+		header := byte(0x01)
+		switch {
+		case idr:
+			header = 0x65
+		case reference:
+			header = 0x41
+		}
+		add(s.nal(header))
+	}
+	return out
+}
+
 type player struct {
 	parser   Parser
 	tracker  Tracker
@@ -188,22 +280,42 @@ func TestPlayTinyStream(t *testing.T) {
 	}
 }
 
-func TestNoAllocationsOnceWarm(t *testing.T) {
+func TestPlayFieldStream(t *testing.T) {
 	var p player
-	data := tinyStream()
-	p.play(t, data)
-	p.play(t, data)
-	if n := testing.AllocsPerRun(50, func() {
-		p.output = p.output[:0]
+	p.play(t, fieldStream())
+	p.output = p.tracker.Flush(p.output)
+	if p.pictures != 6 || len(p.output) != 3 {
+		t.Fatalf("%d pictures, %d output", p.pictures, len(p.output))
+	}
+	for i, want := range []int32{0, 4, 8} {
+		if o := p.output[i]; o.TopOrderCnt != want || o.Fields != BothFields || o.Broken {
+			t.Errorf("output %d: %+v", i, o)
+		}
+	}
+	// Three fields are left for a list of four.
+	if l := p.lists.L0; len(l) != 4 || l[2].Slot < 0 || l[3].Slot != -1 {
+		t.Errorf("list 0: %+v", l)
+	}
+}
+
+func TestNoAllocationsOnceWarm(t *testing.T) {
+	for _, data := range [][]byte{tinyStream(), fieldStream()} {
+		var p player
 		p.play(t, data)
-	}); n != 0 {
-		t.Errorf("%v allocations per pass", n)
+		p.play(t, data)
+		if n := testing.AllocsPerRun(50, func() {
+			p.output = p.output[:0]
+			p.play(t, data)
+		}); n != 0 {
+			t.Errorf("%v allocations per pass", n)
+		}
 	}
 }
 
 // FuzzStream covers the splitters, every header parser and the tracker.
 func FuzzStream(f *testing.F) {
 	f.Add(tinyStream())
+	f.Add(fieldStream())
 	f.Fuzz(func(t *testing.T, data []byte) {
 		var p player
 		p.play(t, data)
