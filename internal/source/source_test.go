@@ -109,3 +109,13 @@ func TestWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestConfirm(t *testing.T) {
+	for _, c := range []struct{ real, stated int64 }{{0, 0}, {0, 100}, {10, 10}, {10, 11}, {1000, 1 << 50}, {1, math.MaxInt64}} {
+		s, _ := New(bytes.NewReader(data(int(c.real))), c.stated)
+		got, err := s.Confirm()
+		if err != nil || got.Size() != c.real {
+			t.Error(c, got.Size(), err)
+		}
+	}
+}

@@ -119,3 +119,38 @@ func (s Source) Append(dst []byte, off, n, max int64) ([]byte, error) {
 	}
 	return dst, nil
 }
+
+// Confirm returns s with its size cut to what the reader can deliver, for work
+// that trusts the size without reading what it covers. An honest size costs one
+// read of one byte; an overstated one at most 63 more.
+func (s Source) Confirm() (Source, error) {
+	if s.size == 0 {
+		return s, nil
+	}
+	var b [1]byte
+	readable := func(size int64) (bool, error) {
+		_, err := s.ReadAt(b[:], size-1)
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			return false, nil
+		}
+		return err == nil, err
+	}
+	if ok, err := readable(s.size); ok || err != nil {
+		return s, err
+	}
+	lo, hi := int64(0), s.size-1 // lo is readable, nothing above hi is
+	for lo < hi {
+		mid := hi - (hi-lo)/2
+		ok, err := readable(mid)
+		if err != nil {
+			return s, err
+		}
+		if ok {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	s.size = lo
+	return s, nil
+}
