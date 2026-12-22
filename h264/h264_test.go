@@ -1,0 +1,217 @@
+package h264
+
+import (
+	"testing"
+)
+
+// writer builds NAL units for tests.
+type writer struct {
+	b []byte
+	n int
+}
+
+func (w *writer) u(n int, v uint32) {
+	for i := n - 1; i >= 0; i-- {
+		if w.n%8 == 0 {
+			w.b = append(w.b, 0)
+		}
+		w.b[len(w.b)-1] |= byte(v>>i&1) << (7 - w.n%8)
+		w.n++
+	}
+}
+
+func (w *writer) ue(v uint32) {
+	n := 0
+	for (v+1)>>(n+1) != 0 {
+		n++
+	}
+	w.u(n, 0)
+	w.u(n+1, v+1)
+}
+
+// nal closes the payload with trailing bits and adds the header byte and the
+// emulation prevention bytes.
+func (w *writer) nal(header byte) []byte {
+	w.u(1, 1)
+	out := []byte{header}
+	zeros := 0
+	for _, c := range w.b {
+		if zeros >= 2 && c <= 3 {
+			out, zeros = append(out, 3), 0
+		}
+		if c == 0 {
+			zeros++
+		} else {
+			zeros = 0
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// tinyStream is a 16x16 Main profile stream of an IDR picture and two P
+// pictures, in the format of Annex B.
+func tinyStream() []byte {
+	var sps writer
+	sps.u(8, 77)
+	sps.u(8, 0)
+	sps.u(8, 30)
+	for _, v := range []uint32{0, 0, 0, 0, 2} { // id, frame_num bits, type 0, lsb bits, references
+		sps.ue(v)
+	}
+	sps.u(1, 0) // gaps
+	sps.ue(0)
+	sps.ue(0)
+	sps.u(4, 0b1100) // frames only, 8x8 inference, no cropping, no VUI
+	var pps writer
+	pps.ue(0)
+	pps.ue(0)
+	pps.u(2, 0)
+	for range 3 {
+		pps.ue(0)
+	}
+	pps.u(3, 0)
+	for range 3 {
+		pps.ue(0)
+	}
+	pps.u(3, 0)
+	out := []byte{}
+	add := func(n []byte) { out = append(append(out, 0, 0, 1), n...) }
+	add(sps.nal(0x67))
+	add(pps.nal(0x68))
+	for i := range uint32(3) {
+		var s writer
+		s.ue(0) // first_mb_in_slice
+		if i == 0 {
+			s.ue(7)
+		} else {
+			s.ue(5)
+		}
+		s.ue(0)
+		s.u(4, i) // frame_num
+		if i == 0 {
+			s.ue(0) // idr_pic_id
+		}
+		s.u(4, 2*i) // pic_order_cnt_lsb
+		if i != 0 {
+			s.u(2, 0) // no override, no modification
+		}
+		if i == 0 {
+			s.u(2, 0)
+		} else {
+			s.u(1, 0)
+		}
+		s.ue(0) // slice_qp_delta
+		header := byte(0x41)
+		if i == 0 {
+			header = 0x65
+		}
+		add(s.nal(header))
+	}
+	return out
+}
+
+type player struct {
+	parser   Parser
+	tracker  Tracker
+	h, prev  SliceHeader
+	pic      Picture
+	done     Done
+	lists    RefLists
+	nals     []NAL
+	output   []Output
+	open     bool
+	pictures int
+}
+
+func (p *player) end() {
+	if p.open {
+		_ = p.tracker.End(&p.done)
+		p.output = append(p.output, p.done.Output...)
+		p.open = false
+	}
+}
+
+// play runs a byte stream through the parser and the tracker, stepping over
+// whatever they refuse.
+func (p *player) play(t testing.TB, data []byte) {
+	p.nals, _ = AppendNALsAnnexB(p.nals[:0], data)
+	for _, n := range p.nals {
+		if n.Type == NALSPS || n.Type == NALPPS {
+			_ = p.parser.Add(n)
+		}
+		if n.Type == NALSEI {
+			if rp, ok, _ := p.parser.RecoveryPoint(n); ok {
+				p.tracker.RecoveryPoint(rp)
+			}
+		}
+		if !n.Type.IsSlice() || p.parser.ParseSlice(n, &p.h) != nil {
+			continue
+		}
+		if p.open && p.h.StartsPicture(&p.prev) {
+			p.end()
+		}
+		if !p.open {
+			if err := p.tracker.Begin(&p.h, &p.pic); err != nil {
+				t.Fatalf("Begin: %v", err)
+			}
+			if p.pic.Slot < 0 || p.pic.Slot >= MaxSlots {
+				t.Fatalf("slot %d", p.pic.Slot)
+			}
+			p.output = append(p.output, p.pic.Output...)
+			p.open = true
+			p.pictures++
+		}
+		if err := p.tracker.RefLists(&p.h, &p.lists); err != nil {
+			t.Fatalf("RefLists: %v", err)
+		}
+		p.prev = p.h
+	}
+	p.end()
+}
+
+func TestPlayTinyStream(t *testing.T) {
+	var p player
+	p.play(t, tinyStream())
+	p.output = p.tracker.Flush(p.output)
+	if p.pictures != 3 || len(p.output) != 3 {
+		t.Fatalf("%d pictures, %d output", p.pictures, len(p.output))
+	}
+	for i, o := range p.output {
+		if o.TopOrderCnt != int32(2*i) || o.Broken {
+			t.Errorf("output %d: %+v", i, o)
+		}
+	}
+	// The third picture predicts from the second.
+	if len(p.lists.L0) != 1 || p.lists.L0[0].FrameNum != 1 || p.lists.Missing {
+		t.Errorf("list 0: %+v", p.lists.L0)
+	}
+}
+
+func TestNoAllocationsOnceWarm(t *testing.T) {
+	var p player
+	data := tinyStream()
+	p.play(t, data)
+	p.play(t, data)
+	if n := testing.AllocsPerRun(50, func() {
+		p.output = p.output[:0]
+		p.play(t, data)
+	}); n != 0 {
+		t.Errorf("%v allocations per pass", n)
+	}
+}
+
+// FuzzStream covers the splitters, every header parser and the tracker.
+func FuzzStream(f *testing.F) {
+	f.Add(tinyStream())
+	f.Fuzz(func(t *testing.T, data []byte) {
+		var p player
+		p.play(t, data)
+		_ = p.tracker.Flush(nil)
+		nals, _ := AppendNALs(nil, data, 2)
+		AppendAnnexB(nil, nil, nals)
+		if c, err := ParseConfig(data); err == nil {
+			_ = p.parser.AddConfig(c)
+		}
+	})
+}
