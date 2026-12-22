@@ -95,10 +95,14 @@ func (t *Tracker) RefLists(h *SliceHeader, l *RefLists) error {
 			t.modify(list[:n+1], mods)
 		}
 		final := t.refs(l.buf[x][:0], list[:n])
+		// A list may be longer than the references there are; a slice with
+		// none at all has lost them.
+		if full[x].n == 0 {
+			t.cur.missing = true
+		}
 		for _, e := range list[:n] {
 			if e.slot < 0 {
 				l.Missing = true
-				t.cur.missing = true
 			}
 		}
 		if x == 0 {

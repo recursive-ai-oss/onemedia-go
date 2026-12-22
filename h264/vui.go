@@ -94,7 +94,20 @@ func (v *VUI) setDefaults() {
 		Log2MaxMvLengthHorizontal: 15, Log2MaxMvLengthVertical: 15}
 }
 
+// parse reads vui_parameters(). When the data ends inside it, v holds the
+// groups of elements that were complete and the inferred values of the rest.
 func (v *VUI) parse(r *bits.Reader) {
+	kept := *v
+	defer func() {
+		if r.Err() != nil {
+			*v = kept
+		}
+	}()
+	keep := func() {
+		if r.Err() == nil {
+			kept = *v
+		}
+	}
 	if v.AspectRatioInfoPresent = r.Flag(); v.AspectRatioInfoPresent {
 		v.AspectRatioIDC = uint8(r.U(8))
 		if v.AspectRatioIDC == 255 {
@@ -102,9 +115,11 @@ func (v *VUI) parse(r *bits.Reader) {
 			v.SARHeight = int(r.U(16))
 		}
 	}
+	keep()
 	if v.OverscanInfoPresent = r.Flag(); v.OverscanInfoPresent {
 		v.OverscanAppropriate = r.Flag()
 	}
+	keep()
 	if v.VideoSignalTypePresent = r.Flag(); v.VideoSignalTypePresent {
 		v.VideoFormat = uint8(r.U(3))
 		v.VideoFullRange = r.Flag()
@@ -114,25 +129,32 @@ func (v *VUI) parse(r *bits.Reader) {
 			v.MatrixCoefficients = uint8(r.U(8))
 		}
 	}
+	keep()
 	if v.ChromaLocInfoPresent = r.Flag(); v.ChromaLocInfoPresent {
 		v.ChromaSampleLocTypeTopField = int(r.UEMax(5))
 		v.ChromaSampleLocTypeBottomField = int(r.UEMax(5))
 	}
+	keep()
 	if v.TimingInfoPresent = r.Flag(); v.TimingInfoPresent {
 		v.NumUnitsInTick = r.U(32)
 		v.TimeScale = r.U(32)
 		v.FixedFrameRate = r.Flag()
 	}
+	keep()
 	if v.NALHRDParametersPresent = r.Flag(); v.NALHRDParametersPresent {
 		v.NALHRD.parse(r)
 	}
+	keep()
 	if v.VCLHRDParametersPresent = r.Flag(); v.VCLHRDParametersPresent {
 		v.VCLHRD.parse(r)
 	}
+	keep()
 	if v.NALHRDParametersPresent || v.VCLHRDParametersPresent {
 		v.LowDelayHRD = r.Flag()
 	}
+	keep()
 	v.PicStructPresent = r.Flag()
+	keep()
 	if v.BitstreamRestriction = r.Flag(); v.BitstreamRestriction {
 		v.MotionVectorsOverPicBoundaries = r.Flag()
 		v.MaxBytesPerPicDenom = int(r.UEMax(16))

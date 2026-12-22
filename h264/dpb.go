@@ -341,7 +341,8 @@ func (t *Tracker) Begin(h *SliceHeader, p *Picture) error {
 	c := &t.cur
 	*c = current{fields: fields, second: second, idr: h.IDR(), reference: h.Reference(), frameNum: h.FrameNum,
 		type0: s.PicOrderCntType == 0, maxFrameNum: s.MaxFrameNum(), maxRefs: max(s.MaxNumRefFrames, 1),
-		longTermRef: h.LongTermReference, adaptive: h.AdaptiveRefPicMarkingMode, mmco5: mmco5}
+		longTermRef: h.LongTermReference, adaptive: h.AdaptiveRefPicMarkingMode, mmco5: mmco5,
+		missing: p.MissingFrames > 0}
 	c.nmmco = copy(c.mmco[:], h.MemoryManagement)
 
 	t.orderCounts(h)

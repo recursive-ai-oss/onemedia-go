@@ -3,6 +3,7 @@ package h264
 import (
 	"errors"
 	"fmt"
+	"io"
 
 	"recursiveai.org/go/onemedia/internal/bits"
 )
@@ -143,8 +144,13 @@ func ParseSPS(nal []byte) (*SPS, error) {
 	}
 	s.VUIParametersPresent = r.Flag()
 	s.VUI.setDefaults()
-	if s.VUIParametersPresent {
+	if err := r.Err(); err == nil && s.VUIParametersPresent {
 		s.VUI.parse(&r)
+		// Streams in the wild have sets that stop inside vui_parameters(),
+		// which only describes the video: keep what was read in full.
+		if errors.Is(r.Err(), io.ErrUnexpectedEOF) {
+			return s, nil
+		}
 	}
 	if err := r.Err(); err != nil {
 		return nil, fmt.Errorf("h264: sequence parameter set: %w", err)
