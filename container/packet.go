@@ -29,9 +29,10 @@ type Packet struct {
 	// dropped whole has its full length here and is still to be decoded. Both
 	// are 0 for other kinds of track.
 	SkipStart, SkipEnd int
-	// Discard marks a video packet to decode but not show: one outside the
-	// presentation, or, after a seek, one whose display interval ends at or
-	// before the target.
+	// Discard marks a packet to decode but not show or play: a video packet
+	// outside the presentation and, after a seek, a video or audio packet that
+	// ends at or before the target. In a linear read, what to drop of the audio
+	// is in SkipStart and SkipEnd alone.
 	Discard bool
 	// Offset is the position in the file where the packet's stored data starts.
 	Offset int64

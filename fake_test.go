@@ -72,6 +72,8 @@ func fakeOpen(r io.ReaderAt, size int64, opts ...container.Option) (*fakeDemuxer
 func (d *fakeDemuxer) Tracks() []container.Track       { return d.tracks }
 func (d *fakeDemuxer) Duration() (time.Duration, bool) { return 0, false }
 
+func (d *fakeDemuxer) SetPreroll(int, int, int) {}
+
 func (d *fakeDemuxer) Select(ids ...int) {
 	for i, t := range d.tracks {
 		d.selected[i] = len(ids) == 0 || slices.Contains(ids, t.ID)
@@ -138,6 +140,11 @@ func (d *fakeDemuxer) ReadPacket(p *container.Packet) error {
 		t := d.tracks[rec.track]
 		*p = container.Packet{Track: t.ID, Data: data, PTS: rec.pts, DTS: rec.pts, Duration: rec.duration, Key: rec.key, Offset: rec.data}
 		switch {
+		case t.Kind == KindAudio && rec.pts+rec.duration <= d.target:
+			p.Discard = true
+			if rec.pts < 0 {
+				p.SkipStart = int(min(-rec.pts, rec.duration))
+			}
 		case t.Kind == KindVideo:
 			p.Discard = rec.pts < 0 || rec.pts+rec.duration <= d.target
 		case t.Kind == KindAudio && rec.pts < 0:

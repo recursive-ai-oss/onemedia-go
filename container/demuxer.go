@@ -9,7 +9,9 @@ const SniffLen = 4096
 // Demuxer is what a container reader provides.
 //
 // A Demuxer reads from an io.ReaderAt it does not own and never closes. It
-// starts no goroutines and is for one goroutine at a time. No input makes it
+// starts no goroutines and is for one goroutine at a time. Several may read
+// one io.ReaderAt at once, each with its own selection and position, if it
+// allows parallel ReadAt calls, as the io.ReaderAt contract requires. No input makes it
 // panic or loop for ever, and its memory use is bounded by the bytes actually
 // present and by its [Limits], never by a count or size the file declares.
 type Demuxer interface {
@@ -29,6 +31,16 @@ type Demuxer interface {
 	// part way through may resume from any position.
 	Select(ids ...int)
 
+	// SetPreroll says how much an audio track's decoder has to decode before the
+	// point it resumes at, for every later Seek. After it, Seek starts the track
+	// early enough that at least packets whole packets come before the packet
+	// holding the target (the last one starting at or before it), and at least
+	// frames frames, at [Audio.SampleRate], come before the target. Where the
+	// track has less than that before the target, it starts at its first packet,
+	// priming included. The default is none. IDs that are unknown or belong to a
+	// track that is not audio are ignored, and negative numbers count as zero.
+	SetPreroll(track, packets, frames int)
+
 	// ReadPacket fills p with the next packet of the selected tracks, in the
 	// order the packets are stored in the file, which keeps each track in
 	// decoding order. It overwrites every field of p and reuses p.Data (see
@@ -45,19 +57,22 @@ type Demuxer interface {
 	// was, so the call can be repeated.
 	ReadPacket(p *Packet) error
 
-	// Seek moves to the last point at or before t, measured from the start of
-	// the presentation, where decoding can begin. The packets that follow are in
-	// file order and include, for every selected video track, everything from
-	// its last keyframe at or before t, and for every selected audio track
-	// everything from its last packet that starts at or before t. Where a track
-	// has no such packet it starts from its first. Video packets whose display
-	// interval ends at or before t (or that start before t, if their duration is
-	// unknown) have Discard set. Audio is not marked: drop it by PTS, and pass an
-	// earlier t by the audio decoder's pre-roll.
+	// Seek moves so that the presentation can resume at t, measured from its
+	// start. The packets that follow are in file order and include, for every
+	// selected video track, everything from its last keyframe at or before t; for
+	// every selected audio track, everything from its last packet that starts at
+	// or before t, or earlier as SetPreroll asks; and for any other selected
+	// track, everything from its last packet that starts at or before t. Where a
+	// track has no such packet it starts from its first.
+	//
+	// Video and audio packets that end at or before t (or that start before t, if
+	// their duration is unknown) have Discard set: decode them, but do not show or
+	// play them. The packet holding t does not; trim inside it by its PTS.
 	//
 	// A negative t means the start of the file, so that packets with negative
-	// times, such as audio priming, are included. A t past the end is not an error. SkipStart
-	// and SkipEnd are set on a packet as in a linear read. If Seek fails, the
-	// position is unspecified until a later Seek succeeds.
+	// times, such as audio priming, are included and none is marked for being
+	// before t. A t past the end is not an error. SkipStart and SkipEnd are set
+	// on a packet as in a linear read. If Seek fails, the position is unspecified
+	// until a later Seek succeeds.
 	Seek(t time.Duration) error
 }

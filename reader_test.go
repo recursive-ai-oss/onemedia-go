@@ -160,12 +160,12 @@ func TestSeek(t *testing.T) {
 		{0, []string{"v0", "a1", "v1", "a2", "v2", "a3", "v3", "a4"}},
 		{-time.Nanosecond, []string{"a0", "v0", "a1", "v1", "a2", "v2", "a3", "v3", "a4"}},
 		// The video keyframe is at 0, the audio packet at 20.
-		{30 * time.Millisecond, []string{"v0", "a1", "v1", "a2", "v2", "a3", "v3", "a4"}},
+		{30 * time.Millisecond, []string{"v0", "a1*", "v1", "a2", "v2", "a3", "v3", "a4"}},
 		// v2 is still on screen at 110; v3 is not reached yet.
-		{110 * time.Millisecond, []string{"v2", "a3", "v3", "a4"}},
+		{110 * time.Millisecond, []string{"v2", "a3*", "v3", "a4"}},
 		// A frame that ends at the target is discarded.
-		{40 * time.Millisecond, []string{"v0*", "a1", "v1", "a2", "v2", "a3", "v3", "a4"}},
-		{time.Hour, []string{"v2*", "a3", "v3*", "a4"}},
+		{40 * time.Millisecond, []string{"v0*", "a1*", "v1", "a2*", "v2", "a3", "v3", "a4"}},
+		{time.Hour, []string{"v2*", "a3*", "v3*", "a4*"}},
 	} {
 		if err := r.Seek(c.at); err != nil {
 			t.Fatal(err)

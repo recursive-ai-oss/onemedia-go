@@ -25,7 +25,9 @@
 // needs in one format per codec whatever the container. Times in a [Packet]
 // count ticks of its track's Timebase, with edit lists already applied, so the
 // tracks of a file line up: time 0 is the start of the presentation.
-// SkipStart, SkipEnd and Discard say what to drop after decoding.
+// SkipStart, SkipEnd and Discard say what to drop after decoding. To seek with
+// sound, tell the reader once how much each audio decoder needs beforehand with
+// [Reader.SetPreroll], then call [Reader.Seek] with the time to resume at.
 //
 // # Errors and hostile input
 //

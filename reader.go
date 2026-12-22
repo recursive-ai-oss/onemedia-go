@@ -13,6 +13,11 @@ import (
 // Reader reads the tracks and packets of one file. Make one with [Open]; the
 // zero value is not usable. It is for one goroutine at a time, starts none of
 // its own, and holds nothing that needs closing.
+//
+// Two or more Readers may read one io.ReaderAt at the same time, each on its own
+// goroutine with its own [Reader.Select], if the io.ReaderAt allows parallel
+// ReadAt calls, as its contract requires. That serves a file that stores all of
+// one track after all of another.
 type Reader struct {
 	d container.Demuxer
 }
@@ -64,6 +69,18 @@ func (r *Reader) Duration() (time.Duration, bool) { return r.d.Duration() }
 // through may resume from any position.
 func (r *Reader) Select(ids ...int) { r.d.Select(ids...) }
 
+// SetPreroll says how much the decoder of an audio track has to decode before
+// the point it resumes at: a number of packets and a number of frames at
+// [Audio].SampleRate, such as an audio decoder reports as its pre-roll. Every
+// later [Reader.Seek] starts the track early enough that at least packets whole
+// packets come before the packet holding the target (the last one starting at or
+// before it), and at least frames frames come before the target. Where the track
+// has less than that before the target, it starts at its first packet, priming
+// included, and that holds for Seek(0) too. The default is none. IDs that are
+// unknown or belong to a track that is not audio are ignored, and negative
+// numbers count as zero.
+func (r *Reader) SetPreroll(track, packets, frames int) { r.d.SetPreroll(track, packets, frames) }
+
 // ReadPacket fills p with the next packet of the selected tracks, in the order
 // the packets are stored in the file, which keeps each track in decoding order.
 // It overwrites every field of p and reuses the array behind p.Data, so reading
@@ -79,18 +96,21 @@ func (r *Reader) Select(ids ...int) { r.d.Select(ids...) }
 // leaves the position where it was, so the call can be repeated.
 func (r *Reader) ReadPacket(p *Packet) error { return r.d.ReadPacket(p) }
 
-// Seek moves to the last point at or before t, measured from the start of the
-// presentation, where decoding can begin. The packets that follow are in file
-// order and include, for every selected video track, everything from its last
-// keyframe at or before t, and for every selected audio track everything from
-// its last packet that starts at or before t; a track with no such packet
-// starts from its first. Video packets whose display interval ends at or before
-// t (or that start before t, if their duration is unknown) have Discard set.
-// Audio is not marked: drop it by PTS, and pass an earlier t by the audio
-// decoder's pre-roll.
+// Seek moves so that the presentation can resume at t, measured from its start.
+// The packets that follow are in file order and include, for every selected
+// video track, everything from its last keyframe at or before t; for every
+// selected audio track, everything from its last packet that starts at or before
+// t, or earlier as [Reader.SetPreroll] asks; and for any other selected track,
+// everything from its last packet that starts at or before t. Where a track has
+// no such packet it starts from its first.
+//
+// Video and audio packets that end at or before t (or that start before t, if
+// their duration is unknown) have Discard set: decode them, but do not show or
+// play them. The packet holding t does not; trim inside it by its PTS.
 //
 // A negative t means the start of the file, so that packets with negative times,
-// such as audio priming, are included. A t past the end is not an error.
-// SkipStart and SkipEnd are set on a packet as in a linear read. If Seek fails, the
-// position is unspecified until a later Seek succeeds.
+// such as audio priming, are included and none is marked for being before t. A t
+// past the end is not an error. SkipStart and SkipEnd are set on a packet as in
+// a linear read. If Seek fails, the position is unspecified until a later Seek
+// succeeds.
 func (r *Reader) Seek(t time.Duration) error { return r.d.Seek(t) }
