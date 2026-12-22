@@ -9,6 +9,7 @@
 !/THIRD-PARTY-NOTICES.md
 !/go.mod
 !/*.go
+!/container
 !/internal
 !/mp4
 !/matroska
