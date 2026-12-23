@@ -429,3 +429,11 @@ func TestReaderErrorCanBeRetried(t *testing.T) {
 		t.Errorf("read %q", got)
 	}
 }
+
+// Tracks behind the clusters are found even when the seek head is wrong.
+func TestLateTracks(t *testing.T) {
+	bad := el(0x114D9B74, el(0x4DBB, el(0x53AB, idBytes(0x1654AE6B)), uel(0x53AC, math63)))
+	file := append(header("webm"), el(0x18538067, bad, cluster(0, simple(1, 0, keyFlag, "a")),
+		el(0x1654AE6B, videoTrack(1, "V_VP8")))...)
+	want(t, open(t, file), "a@0")
+}

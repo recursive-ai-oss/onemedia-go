@@ -265,31 +265,40 @@ func (r *Reader) parseSegment() error {
 		}
 	}
 	r.first = r.segEnd
-	children := 0
-	for off := r.segStart; off < r.segEnd; {
-		e, err := r.element(off, r.segEnd)
-		if errors.Is(err, errShort) || errors.Is(err, errDamage) {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		if e.id == idCluster {
-			if r.first == r.segEnd {
-				r.first = off
-			}
-			if tracks.id != 0 || len(heads) > 0 {
+	off, children := r.segStart, 0
+	// walk notes the Segment's children from off on. It stops at a cluster once
+	// the tracks are known or, while seekHead allows, may be found by a seek
+	// head.
+	walk := func(seekHead bool) error {
+		for off < r.segEnd {
+			e, err := r.element(off, r.segEnd)
+			if errors.Is(err, errShort) || errors.Is(err, errDamage) {
 				break
 			}
+			if err != nil {
+				return err
+			}
+			if e.id == idCluster {
+				if r.first == r.segEnd {
+					r.first = off
+				}
+				if tracks.id != 0 || seekHead && len(heads) > 0 {
+					break
+				}
+			}
+			note(e)
+			if e.end == unknownSize || e.end > r.segEnd {
+				break
+			}
+			off = e.end
+			if children++; children > r.limits.MaxFragments {
+				return limitError(off, "too many elements before the tracks")
+			}
 		}
-		note(e)
-		if e.end == unknownSize || e.end > r.segEnd {
-			break
-		}
-		off = e.end
-		if children++; children > r.limits.MaxFragments {
-			return limitError(off, "too many elements before the tracks")
-		}
+		return nil
+	}
+	if err := walk(true); err != nil {
+		return err
 	}
 
 	// Follow the seek heads to what has not been met.
@@ -334,6 +343,12 @@ func (r *Reader) parseSegment() error {
 		}
 	}
 
+	if tracks.id == 0 {
+		// The seek heads did not lead to them.
+		if err := walk(false); err != nil {
+			return err
+		}
+	}
 	if info.id != 0 && info.end != unknownSize {
 		b, err := r.load(info, r.segEnd)
 		if err != nil {
