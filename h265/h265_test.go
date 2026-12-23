@@ -263,12 +263,12 @@ func TestScalingLists(t *testing.T) {
 		}
 	}
 	r := newReader(w.b)
-	var d ScalingListData
+	var d ScalingLists
 	d.parse(&r)
 	if r.Err() != nil {
 		t.Fatal(r.Err())
 	}
-	m := d.matrices()
+	m := d.matrix()
 	if m.List16x16[0][63] != 24 || m.DC16x16[1] != 20 || m.List16x16[1] != m.List16x16[0] || m.DC16x16[2] != 16 {
 		t.Errorf("16x16 %v %v", m.DC16x16, m.List16x16[1])
 	}

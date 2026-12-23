@@ -87,7 +87,7 @@ const (
 type ColorConfig struct {
 	BitDepth   uint8 // 8, 10 (ten_or_twelve_bit 0) or 12
 	ColorSpace ColorSpace
-	ColorRange uint8 // color_range: 0 studio swing, 1 full
+	ColorRange bool // color_range: the full range, not studio swing
 	// SubsamplingX and SubsamplingY are subsampling_x and subsampling_y: 1
 	// and 1 for 4:2:0.
 	SubsamplingX, SubsamplingY uint8
@@ -182,7 +182,7 @@ type FrameHeader struct {
 	RenderAndFrameSizeDiffer  bool // render_and_frame_size_different
 	RenderWidth, RenderHeight int  // renderWidth, renderHeight: a display hint
 
-	AllowHighPrecisionMv bool
+	AllowHighPrecisionMV bool
 	// InterpolationFilter is that of the last inter frame on intra frames,
 	// which have none of their own.
 	InterpolationFilter InterpolationFilter
@@ -200,9 +200,9 @@ type FrameHeader struct {
 
 	HeaderSizeInBytes uint16 // header_size_in_bytes, of the compressed header
 
-	// UsePrevFrameMvs is the variable of that name (clause 7.2.6): motion
+	// UsePrevFrameMVs is the variable of that name (clause 7.2.6): motion
 	// vectors of the frame decoded before may predict this one's.
-	UsePrevFrameMvs bool
+	UsePrevFrameMVs bool
 }
 
 // Supported returns nil for a frame of profile 0, or of profile 2 at 10 bits,

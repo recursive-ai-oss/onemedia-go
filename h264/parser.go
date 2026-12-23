@@ -18,6 +18,11 @@ type Parser struct {
 	buf    []byte // unescaped bytes of the unit being parsed
 }
 
+// Reset is for a seek: it forgets what belongs to the place in the stream and
+// keeps the parameter sets. An H.264 parser carries nothing from one slice to
+// the next, so there is nothing to forget.
+func (p *Parser) Reset() {}
+
 // SPS returns the sequence parameter set with the given
 // seq_parameter_set_id, or nil. The value is not changed by later calls: a new
 // set with the same id replaces the pointer.

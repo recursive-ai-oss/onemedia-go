@@ -20,11 +20,17 @@
 //		for _, c := range frames {
 //			err = p.Parse(c, &frame)
 //			err = t.Begin(&frame, &pic) // take pic.Output
-//			// Unless frame.Header.ShowExistingFrame, decode
-//			// frame.Data into pic.Slot.
+//			// Unless pic.Skip, decode frame.Data into pic.Slot.
 //			err = t.End(&done) // take done.Output
 //		}
 //	}
+//
+// # Time and size of output
+//
+// VP9 does not reorder: a picture in Picture.Output or Done.Output is shown at
+// the time of the packet during whose Begin or End it came out, not of the one
+// that was decoded into its slot, which may have held it back to show later.
+// Take Picture.Output before recording anything for Picture.Slot.
 //
 // The package example is a complete version of this loop. Every frame Parse
 // accepts goes to Begin and End, including one that only shows a frame already
@@ -67,6 +73,8 @@
 // checked against the data given, and the tracker stays within [MaxSlots] slots
 // whatever the headers say. Once warmed up, splitting packets, parsing frames
 // and tracking them allocate nothing.
+//
+// Structs may gain fields, so build them with keyed literals.
 //
 // A Parser and a Tracker are each for one goroutine at a time.
 package vp9

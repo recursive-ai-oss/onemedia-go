@@ -64,7 +64,7 @@ func run(t *testing.T, p *vp9.Parser, tr *vp9.Tracker, f *vp9.Frame, pic *vp9.Pi
 		if err := tr.Begin(f, pic); err != nil {
 			t.Fatal(err)
 		}
-		if pic.Slot < -1 || pic.Slot >= vp9.MaxSlots || pic.Slot < 0 && !h.ShowExistingFrame {
+		if pic.Slot < -1 || pic.Slot >= vp9.MaxSlots || (pic.Slot < 0) != h.ShowExistingFrame || pic.Skip != h.ShowExistingFrame {
 			t.Fatalf("slot %d", pic.Slot)
 		}
 		if !h.ShowExistingFrame {

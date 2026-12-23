@@ -42,6 +42,18 @@
 // A slice segment that does not parse, a dependent one with [ErrMissingSlice]
 // among them, cannot be decoded: leave it out.
 //
+// # Time and size of output
+//
+// A picture is shown at the time of the packet that was decoded into its slot,
+// not at that of the packet during which it comes out: pictures are held back
+// to be put in order. So keep the packet's time, and its sequence parameter set
+// for size and cropping, per slot: at each Begin take Picture.Output first,
+// then record them for Picture.Slot, which may be one just emptied. Pictures
+// that come with Picture.NewSequence belong to the old format.
+//
+// Before decoding elsewhere in the stream, call [Parser.Reset] and
+// [Tracker.Reset].
+//
 // The package example is a complete version of this loop. An EndOfSequence
 // unit ends the packet it is in, so call [Tracker.End] for the picture in
 // progress as usual; the call to [Tracker.EndOfSequence] applies to the next
@@ -73,6 +85,8 @@
 // index is range checked, memory follows the bytes given, and the tracker stays
 // within [MaxSlots] slots whatever the headers say. Once warmed up, splitting
 // packets, parsing slice headers and tracking pictures allocate nothing.
+//
+// Structs may gain fields, so build them with keyed literals.
 //
 // A Parser and a Tracker are each for one goroutine at a time.
 package h265

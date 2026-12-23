@@ -30,20 +30,32 @@ type Parser struct {
 	refs    [NumRefFrames]refState
 	last    state
 	started bool
+	config  Config // the last record given
 }
 
-// Reset forgets the stream, as before a seek, including what [Parser.AddConfig]
-// gave.
-func (p *Parser) Reset() { *p = Parser{} }
+// Reset forgets the stream, as before a seek. What [Parser.AddConfig] gave is
+// kept.
+func (p *Parser) Reset() {
+	c := p.config
+	*p = Parser{}
+	// The zero Config, when none was given, adds nothing.
+	_ = p.AddConfig(c)
+}
 
 // AddConfig takes the track's configuration record. Its bit depth and
 // subsampling stand in until a key or intra-only frame gives a colour
-// configuration, which only matters when decoding starts elsewhere. It never
-// fails; a record of another stream than the frames is overruled by them.
-func (p *Parser) AddConfig(c Config) {
+// configuration, which only matters when decoding starts elsewhere. A record of
+// another stream than the frames is overruled by them. The error is nil for
+// every record today.
+func (p *Parser) AddConfig(c Config) error {
 	p.start()
-	if p.last.color.BitDepth != 0 || c.BitDepth != 8 && c.BitDepth != 10 && c.BitDepth != 12 {
-		return
+	if c.BitDepth != 8 && c.BitDepth != 10 && c.BitDepth != 12 {
+		return nil
+	}
+	p.config = c
+	p.config.CodecInitializationData = nil // a view of the caller's record
+	if p.last.color.BitDepth != 0 {
+		return nil
 	}
 	color := ColorConfig{BitDepth: c.BitDepth, SubsamplingX: 1, SubsamplingY: 1}
 	switch c.ChromaSubsampling {
@@ -52,10 +64,9 @@ func (p *Parser) AddConfig(c Config) {
 	case 3:
 		color.SubsamplingX, color.SubsamplingY = 0, 0
 	}
-	if c.VideoFullRange {
-		color.ColorRange = 1
-	}
+	color.ColorRange = c.VideoFullRange
 	p.last.color = color
+	return nil
 }
 
 func (p *Parser) start() {
@@ -177,7 +188,7 @@ func (p *Parser) header(r *bits.Reader, h *FrameHeader, s *state) error {
 			if err := p.frameSizeWithRefs(r, h, s); err != nil {
 				return err
 			}
-			h.AllowHighPrecisionMv = r.Flag()
+			h.AllowHighPrecisionMV = r.Flag()
 			if r.Flag() { // is_filter_switchable
 				s.filter = Switchable
 			} else {
@@ -229,7 +240,7 @@ func (p *Parser) header(r *bits.Reader, h *FrameHeader, s *state) error {
 	}
 	// clause 7.2.6: LastWidth, LastHeight and LastShowFrame are those of the
 	// last frame that had a size.
-	h.UsePrevFrameMvs = h.FrameWidth == s.width && h.FrameHeight == s.height && s.shown &&
+	h.UsePrevFrameMVs = h.FrameWidth == s.width && h.FrameHeight == s.height && s.shown &&
 		!h.ErrorResilientMode && !h.IsIntra()
 	return nil
 }
@@ -253,7 +264,7 @@ func colorConfig(r *bits.Reader, profile uint8, c *ColorConfig) error {
 	odd := profile&1 != 0
 	var reserved bool
 	if c.ColorSpace != CSRGB {
-		c.ColorRange = uint8(r.U(1))
+		c.ColorRange = r.Flag()
 		c.SubsamplingX, c.SubsamplingY = 1, 1
 		if odd {
 			c.SubsamplingX = uint8(r.U(1))
@@ -261,7 +272,7 @@ func colorConfig(r *bits.Reader, profile uint8, c *ColorConfig) error {
 			reserved = r.Flag()
 		}
 	} else {
-		c.ColorRange = 1
+		c.ColorRange = true
 		if !odd {
 			return formatError("RGB colour in profile %d", profile)
 		}

@@ -74,9 +74,9 @@ type SPS struct {
 
 	ScalingListEnabled     bool // scaling_list_enabled_flag
 	ScalingListDataPresent bool // sps_scaling_list_data_present_flag
-	// ScalingList is nil without sps_scaling_list_data_present_flag. See
-	// [PPS.ScalingMatrices] for the lists in effect.
-	ScalingList *ScalingListData
+	// ScalingLists is nil without sps_scaling_list_data_present_flag. See
+	// [PPS.ScalingMatrix] for the lists in effect.
+	ScalingLists *ScalingLists
 
 	AMPEnabled                  bool // amp_enabled_flag
 	SampleAdaptiveOffsetEnabled bool // sample_adaptive_offset_enabled_flag
@@ -199,8 +199,8 @@ func ParseSPS(nal []byte) (*SPS, error) {
 	if s.ScalingListEnabled {
 		s.ScalingListDataPresent = r.Flag()
 		if s.ScalingListDataPresent {
-			s.ScalingList = new(ScalingListData)
-			s.ScalingList.parse(&r)
+			s.ScalingLists = new(ScalingLists)
+			s.ScalingLists.parse(&r)
 		}
 	}
 	s.AMPEnabled = r.Flag()
@@ -372,6 +372,14 @@ func (s *SPS) PicHeightInCtbsY() int {
 
 // PicSizeInCtbsY is the number of coding tree blocks in a picture.
 func (s *SPS) PicSizeInCtbsY() int { return s.PicWidthInCtbsY() * s.PicHeightInCtbsY() }
+
+// Width is the coded width in luma samples, before cropping:
+// pic_width_in_luma_samples.
+func (s *SPS) Width() int { return s.PicWidthInLumaSamples }
+
+// Height is the coded height in luma samples, before cropping:
+// pic_height_in_luma_samples.
+func (s *SPS) Height() int { return s.PicHeightInLumaSamples }
 
 // Crop is the part of the picture to show, the conformance cropping window, in
 // luma samples.
