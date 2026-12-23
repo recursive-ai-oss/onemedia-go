@@ -28,6 +28,7 @@ type track struct {
 	frame     int   // frames one audio packet decodes to, 0 if it varies
 	opus      bool
 	trimmed   bool // the file says where the audio ends
+	sbrRate   int  // AAC core rate when the configuration declares SBR, else 0
 
 	// Fragment defaults from trex.
 	defDuration, defSize, defFlags uint32
@@ -297,9 +298,14 @@ func (r *Reader) timeline(t *track, ct *container.Track, gapless itunSMPB, media
 	start, end := int64(0), int64(maxTime)
 	switch {
 	case ct.Kind == container.KindAudio && gapless.ok && ct.Audio.SampleRate > 0:
-		start = scale(gapless.priming, uint32(ct.Audio.SampleRate), t.timescale)
+		rate, delay := uint32(ct.Audio.SampleRate), uint64(0)
+		if t.sbrRate > 0 {
+			// The tag counts frames of the AAC core.
+			rate, delay = uint32(t.sbrRate), sbrDelay
+		}
+		start = scale(gapless.priming+delay, rate, t.timescale)
 		if gapless.frames > 0 {
-			end = min(start+scale(gapless.frames, uint32(ct.Audio.SampleRate), t.timescale), maxTime)
+			end = min(start+scale(gapless.frames, rate, t.timescale), maxTime)
 			t.trimmed = true
 		}
 	case t.opus:
@@ -369,6 +375,11 @@ func dataReference(minf, stsd []byte) bool {
 		}
 	}
 }
+
+// sbrDelay is what an SBR decoder adds to the delay of its AAC core, in frames
+// at the core's rate: 962 at the output rate. The iTunSMPB tag leaves it out of
+// the priming it records.
+const sbrDelay = 481
 
 // itunSMPB is the gapless information iTunes writes: encoder delay, padding
 // and the number of real frames.

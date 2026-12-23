@@ -20,12 +20,17 @@ type AudioInfo struct {
 	BitDepth   int
 	FrameSize  int // frames one packet decodes to at Rate; 0 when it varies
 	ObjectType int // AAC: the first audio object type
+	// CoreRate is the AAC core's sampling rate when the configuration declares
+	// spectral band replication (SBR), and 0 otherwise.
+	CoreRate int
 }
 
 var aacRates = [...]int{96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350}
 
-// AAC reads an AudioSpecificConfig (ISO/IEC 14496-3 1.6.2.1). The frame size
-// follows 3GPP TS 26.401: 1024 or 960 core frames, doubled by signalled SBR.
+// AAC reads an AudioSpecificConfig (ISO/IEC 14496-3 1.6.2.1). SBR is declared
+// by audio object type 5 or 29, or by the backward compatible extension after
+// the GASpecificConfig (1.6.5). The frame size follows 3GPP TS 26.401: 1024 or
+// 960 core frames, doubled by SBR that doubles the rate.
 func AAC(asc []byte) (AudioInfo, bool) {
 	r := bits.NewReader(asc)
 	objectType := func() int {
@@ -61,7 +66,7 @@ func AAC(asc []byte) (AudioInfo, bool) {
 	sbr := 1
 	if aot == 5 || aot == 29 {
 		if ext := rate(); ext > 0 && r.Err() == nil {
-			info.Rate = ext
+			info.Rate, info.CoreRate = ext, core
 			if ext == 2*core {
 				sbr = 2
 			}
@@ -82,9 +87,46 @@ func AAC(asc []byte) (AudioInfo, bool) {
 		if r.Flag() {
 			info.FrameSize = 960
 		}
+		// A channel configuration of 0 puts a program_config_element before the
+		// extension, which is then not looked for.
+		if info.ObjectType != 5 && info.ObjectType != 29 && aot <= 4 && channels != 0 {
+			ext, stereo := compatibleSBR(&r, rate)
+			if ext == core || ext == 2*core && core > 0 {
+				info.Rate, info.CoreRate = ext, core
+				if ext == 2*core {
+					sbr = 2
+				}
+				if stereo && info.Channels == 1 {
+					info.Channels = 2
+				}
+			}
+		}
 		info.FrameSize *= sbr
 	}
 	return info, true
+}
+
+// compatibleSBR reads the rest of a GASpecificConfig, whose frameLengthFlag has
+// been read, and the backward compatible SBR extension after it. It returns
+// the extension's sampling rate, or 0 if SBR is not declared, and whether
+// parametric stereo is.
+func compatibleSBR(r *bits.Reader, rate func() int) (ext int, stereo bool) {
+	if r.Flag() { // dependsOnCoreCoder
+		r.U(14)
+	}
+	if r.Flag() { // extensionFlag: extensionFlag3 alone for these object types
+		r.U(1)
+	}
+	if r.U(11) != 0x2b7 || r.U(5) != 5 || !r.Flag() {
+		return 0, false
+	}
+	ext = rate()
+	if r.Err() != nil {
+		return 0, false
+	}
+	// A short read gives zero bits, which match neither value.
+	stereo = r.U(11) == 0x548 && r.Flag()
+	return ext, stereo
 }
 
 func mp3FrameSize(rate int) int {

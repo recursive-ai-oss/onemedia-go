@@ -48,11 +48,19 @@ type trackSpec struct {
 	offsets       []int    // chunk offsets, filled in by movie
 	compositions  []int
 	extraInSample []byte
+	asc           []byte // AudioSpecificConfig
+	smpb          string // iTunSMPB tag, written by movie for the first track
 }
 
 func (s trackSpec) trak() []byte {
+	// Without an asc the track has a decoder specific information one byte out of
+	// place, which is not read: the rate is then the sample entry's.
+	esds := []byte{3, 22, 0, 1, 0, 4, 17, 0x40, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 2, 0x12, 0x10}
+	if n := byte(len(s.asc)); n > 0 {
+		esds = cat([]byte{3, 20 + n, 0, 1, 0, 4, 15 + n, 0x40, 0x15}, make([]byte, 11), []byte{5, n}, s.asc)
+	}
 	handler, entry := "soun", box("mp4a", make([]byte, 6), u16(1), u32(0, 0), u16(2, 16, 0, 0), u32(s.timescale<<16),
-		full("esds", 0, []byte{3, 22, 0, 1, 0, 4, 17, 0x40, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 2, 0x12, 0x10}))
+		full("esds", 0, esds))
 	if s.video {
 		handler = "vide"
 		entry = box("avc1", make([]byte, 6), u16(1), make([]byte, 16), u16(64, 48), make([]byte, 50),
@@ -124,6 +132,11 @@ func movie(tracks ...trackSpec) []byte {
 	moov := [][]byte{full("mvhd", 0, u32(0, 0, 1000, 0, 0x10000), make([]byte, 12), unity, make([]byte, 28))}
 	for _, t := range tracks {
 		moov = append(moov, t.trak())
+	}
+	if tag := tracks[0].smpb; tag != "" {
+		item := box("----", full("mean", 0, []byte("com.apple.iTunes")), full("name", 0, []byte("iTunSMPB")),
+			box("data", u32(1, 0), []byte(tag)))
+		moov = append(moov, box("udta", full("meta", 0, box("ilst", item))))
 	}
 	return cat(ftyp, box("mdat", mdat), box("moov", moov...))
 }

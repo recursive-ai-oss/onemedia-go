@@ -223,6 +223,7 @@ func audioEntry(typ string, entry, children []byte, ct *container.Track, t *trac
 		a.Channels = info.Channels
 	}
 	a.BitDepth, t.frame = info.BitDepth, info.FrameSize
+	t.sbrRate = info.CoreRate
 }
 
 func hex2(v byte) string {
