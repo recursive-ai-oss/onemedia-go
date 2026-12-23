@@ -5,13 +5,13 @@ The bars:
 - opening a file and reading all its packets: at or ahead of the fastest
   pure-Go reader, for MP4 and for Matroska/WebM;
 - parsing video headers with the reference tracker: at most 1% of one CPU core
-  at 60 frames a second, for H.264, H.265 and VP9 (and AV1 when it is here).
+  at 60 frames a second, for H.264, H.265, VP9 and AV1.
 
     ./run.sh
 
 makes the inputs, checks every reader, runs the benchmarks at `-cpu 1` and
 prints one line per input and operation. It needs ffmpeg (with libx264,
-libx265, libvpx and libopus), ffprobe, and a Go toolchain of the version in
+libx265, libvpx, libopus and libsvtav1), ffprobe, and a Go toolchain of the version in
 `go.mod`; this is a module of its own, so the library itself keeps requiring
 nothing. `./run.sh -c 1 -t 1x` shows quickly that everything runs, and
 `./run.sh '^mp4-h264-aac/read'` runs a part.
@@ -85,4 +85,4 @@ listed under the table with the reason and is not timed for that input.
 picture and synthetic sound: twenty minutes of H.264 with AAC (MP4, fragmented
 MP4, Matroska) and of VP9 with Opus (WebM), 320x180 at 30 frames a second, a
 minute of it encoded and repeated; and five seconds of 1920x1080 at 60 frames a
-second in H.264, H.265 and VP9 for the parsing rows.
+second in H.264, H.265, VP9 and AV1 for the parsing rows.
