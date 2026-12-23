@@ -165,7 +165,8 @@ func (s *SequenceHeader) RelativeDist(a, b int) int {
 }
 
 // Supported returns nil for the Main profile, 4:2:0 or monochrome at 8 or 10
-// bits, and otherwise an error that wraps errors.ErrUnsupported and says why.
+// bits. Monochrome counts because it is part of that profile; a decoder that
+// cannot do it tests ColorConfig.MonoChrome. Supported returns otherwise an error that wraps errors.ErrUnsupported and says why.
 // Parsing and tracking work either way.
 func (s *SequenceHeader) Supported() error {
 	switch {
