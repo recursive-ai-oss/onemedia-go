@@ -1,5 +1,7 @@
 # onemedia
 
+**Under development. Nothing is published yet, and the API can still change.**
+
 Pure Go reading of MP4, MOV, Matroska and WebM for playback, and the H.264,
 H.265, AV1 and VP9 header parsing a hardware video decoder needs. No cgo, no
 dependencies.
