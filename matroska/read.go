@@ -565,6 +565,30 @@ func (t *track) duration(b *block, n int64) int64 {
 	return 0
 }
 
+// length returns the duration in nanoseconds of the frame at off, which
+// decodes to n audio frames. For a Vorbis packet of a laced block it also
+// returns its block size; before is that of the packet ahead of it, 0 when
+// unknown.
+func (r *Reader) length(t *track, b *block, off, size, n int64, before int) (int64, int, error) {
+	if t.vorbis == nil || b.n <= 1 || t.rate <= 0 || size <= 0 {
+		return t.duration(b, n), 0, nil
+	}
+	first, err := r.firstByte(t, off)
+	if err != nil {
+		return 0, 0, err
+	}
+	this := t.vorbis.size(first)
+	if this == 0 {
+		return t.duration(b, n), 0, nil
+	}
+	if before == 0 {
+		before = this
+	}
+	// Vorbis packets vary in length; each yields a quarter of its block and
+	// of the one before (Vorbis I 4.3.8).
+	return framesToNS(int64(before+this)/4, t.rate), this, nil
+}
+
 // current times the frame b.next of the block.
 func (r *Reader) current(b *block) (f frame, err error) {
 	t := r.parsed[b.track]
@@ -575,21 +599,8 @@ func (r *Reader) current(b *block) (f frame, err error) {
 			return f, err
 		}
 	}
-	f.durNS = t.duration(b, f.decoded)
-	if t.vorbis != nil && b.n > 1 && t.rate > 0 && f.size > 0 {
-		// Vorbis packets vary in length; each yields a quarter of its block
-		// and of the one before (Vorbis I 4.3.8).
-		first, err := r.firstByte(t, f.off)
-		if err != nil {
-			return f, err
-		}
-		if f.blockSize = t.vorbis.size(first); f.blockSize > 0 {
-			before := b.last
-			if before == 0 {
-				before = f.blockSize
-			}
-			f.durNS = framesToNS(int64(before+f.blockSize)/4, t.rate)
-		}
+	if f.durNS, f.blockSize, err = r.length(t, b, f.off, f.size, f.decoded, b.last); err != nil {
+		return f, err
 	}
 	f.ns = b.ns - t.delayNS + b.elapsed
 	f.pts = t.ticks(f.ns)
@@ -621,13 +632,18 @@ func (r *Reader) current(b *block) (f frame, err error) {
 		// The padding is at the end of the block: what the later frames do
 		// not cover falls on this one.
 		var later int64
+		last := f.blockSize
 		for k, off := b.next+1, f.off+f.size; k < b.n && later < maxTime; k++ {
 			d, err := r.decoded(t, off, b.sizes[k])
 			if err != nil {
 				return f, err
 			}
 			if d == 0 {
-				d = framesOf(t.duration(b, 0), t.rate)
+				var ns int64
+				if ns, last, err = r.length(t, b, off, b.sizes[k], 0, last); err != nil {
+					return f, err
+				}
+				d = framesOf(ns, t.rate)
 			}
 			later += d
 			off += b.sizes[k]

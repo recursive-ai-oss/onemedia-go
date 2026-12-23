@@ -30,6 +30,8 @@ func FuzzRead(f *testing.F) {
 	}
 	f.Add(damaged, int64(time.Second))
 
+	vorbis := el(0xAE, uel(0xD7, 1), uel(0x83, 2), sel(0x86, "A_VORBIS"), el(0x63A2, vorbisPrivate()), el(0xE1, fel(0xB5, 8000)))
+	f.Add(oneCluster(vorbis, el(0xA0, el(0xA1, blockData(1, 0, 0, 2, longBlock, shortBlock, shortBlock)), iel(0x75A2, 25e6))), int64(0))
 	f.Fuzz(func(t *testing.T, data []byte, at int64) {
 		// A hang would otherwise only stall the run.
 		defer time.AfterFunc(20*time.Second, func() { panic("reading does not end") }).Stop()

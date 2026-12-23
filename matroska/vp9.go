@@ -47,7 +47,7 @@ func vp9Colour(c *container.Color) codecconf.CICP {
 
 // vp9FromPrivate builds the configuration from CodecPrivate alone, when it
 // states all four features.
-func vp9FromPrivate(private []byte, colour *container.Color, siting uint64) ([]byte, bool) {
+func vp9FromPrivate(private []byte, colour *container.Color) ([]byte, bool) {
 	f := vp9Features(private)
 	if f[0] < 0 || f[1] < 0 || f[2] < 0 || f[3] < 0 {
 		return nil, false

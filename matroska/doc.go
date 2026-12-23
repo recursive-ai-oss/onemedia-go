@@ -3,8 +3,13 @@
 // the container; use this one to link no other format or to see the cue index.
 //
 // Packet times are the block timestamps of the first Segment less the track's
-// CodecDelay; they are not moved to start at zero. Matroska stores no decoding
-// times, so Packet.DTS equals Packet.PTS; packets come in decoding order.
+// CodecDelay; they are not moved to start at zero.
+//
+// Packet.DTS always equals Packet.PTS: Matroska stores only presentation times
+// (RFC 9559 11.2). Packets come in decoding order, so where pictures are
+// reordered, as with H.264 B pictures, the times do not rise from one packet
+// to the next.
+//
 // Track.Duration is always zero, as the format states one length for the whole
 // Segment.
 //
@@ -16,12 +21,16 @@
 // duration or the codec's frame length (for Vorbis, its block sizes). Where
 // neither is known, they carry the block's time.
 //
-// Of the content encodings only header stripping, of at most 64 bytes, is
-// undone. A track with another compression, or with encryption, has Track.Err
-// set. Damaged clusters are skipped up to the next one. Segments after the
-// first, and ordered chapters and linked segments, are not followed.
+// Of the content encodings only header stripping is undone, and only up to 64
+// stripped bytes. A track that strips more, or uses another compression, has a
+// Track.Err wrapping errors.ErrUnsupported; an encrypted track has one wrapping
+// container.ErrEncrypted. ReadPacket returns nothing for such a track and reads
+// the others as usual. Damaged clusters are skipped up to the next one.
+// Segments after the first, and ordered chapters and linked segments, are not
+// followed.
 //
 // Seek uses the cues when they lead to the right place and otherwise searches
-// the clusters. A subtitle that starts more than ten seconds before the target
-// may be left out when video or audio tracks are also selected.
+// the clusters. With video or audio selected, Seek may miss a subtitle that
+// began more than ten seconds before the target, even one still showing: finding
+// it would mean reading a sparse track from the start of the file.
 package matroska
