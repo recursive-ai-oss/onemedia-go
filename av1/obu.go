@@ -7,12 +7,8 @@ import (
 	"recursiveai.org/go/onemedia/internal/core"
 )
 
-var (
-	// ErrFormat reports data that breaks the rules of the specification.
-	ErrFormat = core.ErrFormat
-	// ErrLimit reports data that needs more than the package allows.
-	ErrLimit = core.ErrLimit
-)
+// ErrFormat reports data that breaks the rules of the specification.
+var ErrFormat = core.ErrFormat
 
 func formatError(format string, args ...any) error {
 	return fmt.Errorf("%w: av1: "+format, append([]any{ErrFormat}, args...)...)
