@@ -96,8 +96,10 @@ func (r *Reader) SetPreroll(track, packets, frames int) { r.d.SetPreroll(track, 
 // ReadPacket fills p with the next packet of the selected tracks, in the order
 // the packets are stored in the file, which keeps each track in decoding order.
 // It overwrites every field of p and reuses the array behind p.Data, so reading
-// into one [Packet] does not allocate once that array is large enough. It
-// returns io.EOF after the last packet, until a Seek. When it returns an error
+// into one [Packet] does not allocate once that array is large enough. Reading
+// packets in turn, it asks the io.ReaderAt for up to 32 KiB at a time, so a
+// file needs no buffering of its own. It returns
+// io.EOF after the last packet, until a Seek. When it returns an error
 // the contents of p are unspecified, but p may be used again.
 //
 // Damage that can be stepped over is skipped, and a truncated file yields every
