@@ -1,11 +1,13 @@
 package bench
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"encoding/binary"
 	"errors"
 	"io"
+	"os"
 	"slices"
 	"time"
 
@@ -26,11 +28,15 @@ const maxPacket = 1 << 20
 // atwatRead unmarshals the whole file into ebml-go's WebM structures and walks
 // them. Times are in units of the segment's TimecodeScale.
 func atwatRead(data []byte, emit func(Packet)) error {
+	return atwat(bytes.NewReader(data), emit)
+}
+
+func atwat(r io.Reader, emit func(Packet)) error {
 	var file struct {
 		Header  webm.EBMLHeader `ebml:"EBML"`
 		Segment webm.Segment    `ebml:"Segment"`
 	}
-	if err := ebml.Unmarshal(bytes.NewReader(data), &file, ebml.WithIgnoreUnknown(true)); err != nil {
+	if err := ebml.Unmarshal(r, &file, ebml.WithIgnoreUnknown(true)); err != nil {
 		return err
 	}
 	scale := int64(file.Segment.Info.TimecodeScale)
@@ -125,7 +131,11 @@ func remkoRead(data []byte, emit func(Packet)) error {
 }
 
 func g2MKVRead(data []byte, emit func(Packet)) error {
-	f, err := g2mkv.Open(bytes.NewReader(data), int64(len(data)))
+	return g2MKV(bytes.NewReader(data), int64(len(data)), emit)
+}
+
+func g2MKV(r io.ReaderAt, size int64, emit func(Packet)) error {
+	f, err := g2mkv.Open(r, size)
 	if err != nil {
 		return err
 	}
@@ -144,7 +154,11 @@ func g2MKVRead(data []byte, emit func(Packet)) error {
 }
 
 func goavMKVRead(data []byte, emit func(Packet)) error {
-	d, err := goavmkv.NewDemuxer(bytes.NewReader(data), goavmkv.DemuxerOptions{})
+	return goavMKV(bytes.NewReader(data), emit)
+}
+
+func goavMKV(r io.Reader, emit func(Packet)) error {
+	d, err := goavmkv.NewDemuxer(r, goavmkv.DemuxerOptions{})
 	if err != nil {
 		return err
 	}
@@ -161,7 +175,11 @@ func goavMKVRead(data []byte, emit func(Packet)) error {
 }
 
 func luispaterRead(data []byte, emit func(Packet)) error {
-	d, err := luispater.NewDemuxer(bytes.NewReader(data))
+	return luispaterDemux(bytes.NewReader(data), emit)
+}
+
+func luispaterDemux(r io.ReadSeeker, emit func(Packet)) error {
+	d, err := luispater.NewDemuxer(r)
 	if err != nil {
 		return err
 	}
@@ -179,13 +197,21 @@ func luispaterRead(data []byte, emit func(Packet)) error {
 
 var matroskaReaders = []Reader{
 	ours,
-	{Name: "at-wat/ebml-go", Read: atwatRead},
-	{Name: "remko/go-mkvparse", Read: remkoRead},
-	{Name: "gen2brain/demux", Read: g2MKVRead, Open: func(data []byte) error {
+	{Name: "at-wat/ebml-go", Read: atwatRead, File: onDisk(func(f *os.File, _ int64, emit func(Packet)) error {
+		return atwat(bufio.NewReader(f), emit)
+	})},
+	{Name: "remko/go-mkvparse", Read: remkoRead, File: func(path string, emit func(Packet)) error {
+		return mkvparse.ParsePath(path, &remkoHandler{emit: emit, scale: 1e6})
+	}},
+	{Name: "gen2brain/demux", Read: g2MKVRead, File: onDisk(func(f *os.File, size int64, emit func(Packet)) error {
+		return g2MKV(f, size, emit)
+	}), Open: func(data []byte) error {
 		_, err := g2mkv.Open(bytes.NewReader(data), int64(len(data)))
 		return err
 	}},
-	{Name: "thesyncim/goav", Read: goavMKVRead,
+	{Name: "thesyncim/goav", Read: goavMKVRead, File: onDisk(func(f *os.File, _ int64, emit func(Packet)) error {
+		return goavMKV(bufio.NewReader(f), emit)
+	}),
 		Open: func(data []byte) error {
 			_, err := goavmkv.NewDemuxer(bytes.NewReader(data), goavmkv.DemuxerOptions{})
 			return err
@@ -209,7 +235,9 @@ var matroskaReaders = []Reader{
 				}
 			}, nil
 		}},
-	{Name: "luispater/matroska-go", Read: luispaterRead,
+	{Name: "luispater/matroska-go", Read: luispaterRead, File: onDisk(func(f *os.File, _ int64, emit func(Packet)) error {
+		return luispaterDemux(f, emit)
+	}),
 		Open: func(data []byte) error {
 			d, err := luispater.NewDemuxer(bytes.NewReader(data))
 			if err == nil {
@@ -236,7 +264,9 @@ var matroskaReaders = []Reader{
 				}
 			}, nil
 		}},
-	{Name: "deepch/vdk", Read: func(data []byte, emit func(Packet)) error {
+	{Name: "deepch/vdk", File: onDisk(func(f *os.File, _ int64, emit func(Packet)) error {
+		return vdkRead(vdkmkv.NewDemuxer(bufio.NewReader(f)), emit)
+	}), Read: func(data []byte, emit func(Packet)) error {
 		return vdkRead(vdkmkv.NewDemuxer(bytes.NewReader(data)), emit)
 	}, Open: func(data []byte) error {
 		_, err := vdkmkv.NewDemuxer(bytes.NewReader(data)).Streams()

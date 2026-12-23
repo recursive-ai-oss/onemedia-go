@@ -1,6 +1,9 @@
 package bench
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
 
 // BenchmarkMedia is named row/operation/library. Operations on a container:
 // read (open a file in memory and read every packet), open, seek (one seek in
@@ -10,21 +13,22 @@ func BenchmarkMedia(b *testing.B) {
 	for _, f := range Files {
 		b.Run(f.Name, func(b *testing.B) {
 			data := load(b, f.File)
-			for _, op := range []string{"read", "open", "seek"} {
+			for _, op := range []string{"read", "file", "open", "seek"} {
 				b.Run(op, func(b *testing.B) {
 					for _, r := range f.Readers {
-						if op == "open" && r.Open == nil || op == "seek" && r.Seek == nil {
+						if op == "read" && r.Read == nil || op == "file" && r.File == nil ||
+							op == "open" && r.Open == nil || op == "seek" && r.Seek == nil {
 							continue
 						}
 						b.Run(r.Name, func(b *testing.B) {
 							needs := "read"
-							if op == "seek" {
-								needs = "seek"
+							if op == "seek" || op == "file" {
+								needs = op
 							}
 							if err := Check(data, f, r, needs); err != nil {
 								b.Skip("wrong output: ", err)
 							}
-							benchReader(b, data, r, op)
+							benchReader(b, data, filepath.Join(DataDir(), f.File), r, op)
 						})
 					}
 				})
@@ -36,7 +40,7 @@ func BenchmarkMedia(b *testing.B) {
 	}
 }
 
-func benchReader(b *testing.B, data []byte, r Reader, op string) {
+func benchReader(b *testing.B, data []byte, path string, r Reader, op string) {
 	b.ReportAllocs()
 	switch op {
 	case "read":
@@ -46,6 +50,15 @@ func benchReader(b *testing.B, data []byte, r Reader, op string) {
 		emit := func(p Packet) { total += len(p.Data) }
 		for b.Loop() {
 			if err := r.Read(data, emit); err != nil {
+				b.Fatal(err)
+			}
+		}
+	case "file":
+		b.SetBytes(int64(len(data)))
+		total := 0
+		emit := func(p Packet) { total += len(p.Data) }
+		for b.Loop() {
+			if err := r.File(path, emit); err != nil {
 				b.Fatal(err)
 			}
 		}
