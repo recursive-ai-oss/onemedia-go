@@ -351,6 +351,29 @@ func TestNewSequenceAndSize(t *testing.T) {
 	}
 }
 
+// Flush ends a frame that was begun and not ended, and appends its output.
+func TestFlushInFrame(t *testing.T) {
+	d := &player{t: t}
+	d.decode(cat(delimiter, testSequence(), key(0).obu()))
+	for _, show := range []int{1, 0} {
+		obus, err := AppendOBUs(nil, inter(1, show, 2, 0).obu())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if complete, err := d.p.Parse(obus[0], &d.f); !complete || err != nil {
+			t.Fatal(complete, err)
+		}
+		if err := d.tr.Begin(&d.f, &d.pic); err != nil {
+			t.Fatal(err)
+		}
+		slot := d.pic.Slot
+		out := d.tr.Flush([]Output{{Slot: -1}})
+		if len(out) != 1+show || show == 1 && out[1].Slot != slot || d.tr.NumSlots() != 0 {
+			t.Errorf("show_frame %d: %+v, %d slots", show, out, d.tr.NumSlots())
+		}
+	}
+}
+
 // A hidden key frame that is shown later refreshes every entry then.
 func TestShownKeyFrame(t *testing.T) {
 	d := &player{t: t}
