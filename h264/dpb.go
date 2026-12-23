@@ -199,6 +199,7 @@ type Tracker struct {
 	pending      int // slot of a first field awaiting its second, or -1
 	pendingField Fields
 	pendingNum   uint32
+	pendingRef   bool // that field is a reference field
 	age          uint64
 
 	// State of clause 8.2.1, of the previous reference picture and of the
@@ -319,8 +320,12 @@ func (t *Tracker) Begin(h *SliceHeader, p *Picture) error {
 		framesOnly: s.FrameMbsOnly, dpbSize: s.DPBSize(),
 	}
 	changed := !t.started || seq != t.sequence
+	// Clauses 3.36 and 3.37 pair two reference fields or two non-reference
+	// fields: a reference field after a non-reference one starts a frame of its
+	// own. The other order cannot share frame_num in a conforming stream
+	// (clause 7.4.3) and is taken as a pair.
 	second := !changed && t.pending >= 0 && h.FieldPic && fields != t.pendingField &&
-		h.FrameNum == t.pendingNum && !h.IDR() && !mmco5
+		h.FrameNum == t.pendingNum && !h.IDR() && !mmco5 && (t.pendingRef || !h.Reference())
 
 	if changed {
 		p.NewSequence = true
@@ -652,7 +657,7 @@ func (t *Tracker) End(d *Done) error {
 	q.broken = q.broken || c.unrecovered || missing > 0
 
 	if c.fields != BothFields && !c.second {
-		t.pending, t.pendingField, t.pendingNum = c.slot, c.fields, c.frameNum
+		t.pending, t.pendingField, t.pendingNum, t.pendingRef = c.slot, c.fields, c.frameNum, c.reference
 	} else {
 		t.pending = -1
 	}

@@ -318,6 +318,19 @@ func TestFieldListsB(t *testing.T) {
 		"Ab Ct Bb At Bt | Bb Bt Ab Ct At")
 }
 
+// Clauses 3.36 and 3.37 pair fields of one kind only: a reference field after a
+// non-reference one is not its second field.
+func TestReferenceFieldAfterNonReferenceField(t *testing.T) {
+	s := newSim(t, 4)
+	s.fieldPairs()
+	s.decode(ps{name: "c", typ: SliceP, f: TopField, fn: 2, lsb: 32, nonref: true})
+	first := s.pic.Slot
+	s.decode(ps{name: "D", typ: SliceP, f: BottomField, fn: 2, lsb: 33})
+	if s.pic.SecondField || s.pic.Slot == first {
+		t.Errorf("second field %v, slot %d after %d", s.pic.SecondField, s.pic.Slot, first)
+	}
+}
+
 func TestFieldListsBSwap(t *testing.T) {
 	s := newSim(t, 4)
 	s.fieldPairs()
