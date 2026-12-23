@@ -20,7 +20,8 @@ type Slot struct {
 
 type slot struct {
 	Slot
-	broken    bool
+	broken    bool // Output.Broken
+	damaged   bool // passes Broken on to the pictures that refer to it
 	picStruct uint8
 	latency   uint32 // PicLatencyCount
 	age       uint64 // decoding order
@@ -173,6 +174,7 @@ type current struct {
 	tid0    bool // may serve as prevTid0Pic
 	output  bool // PicOutputFlag
 	broken  bool
+	damaged bool
 	reorder int
 	latency uint64         // SpsMaxLatencyPictures, 0 for no limit
 	sets    [3][maxSet]Ref // before, after, long-term
@@ -351,8 +353,8 @@ func (t *Tracker) Begin(h *SliceHeader, p *Picture) error {
 
 	for k := range c.sets {
 		for _, r := range c.sets[k][:c.nsets[k]] {
-			if r.Slot >= 0 && t.slots[r.Slot].broken {
-				c.broken = true
+			if r.Slot >= 0 && t.slots[r.Slot].damaged {
+				c.damaged = true
 			}
 			switch k {
 			case setBefore:
@@ -365,25 +367,23 @@ func (t *Tracker) Begin(h *SliceHeader, p *Picture) error {
 		}
 	}
 	if p.MissingRefs > 0 {
-		c.broken = true
+		c.damaged = true
 	}
-	if t.recovering {
+	if t.recovering && !t.recovered && poc >= t.recoveryPOC {
 		// Clause D.3.8: pictures are whole from the recovery point on in
-		// output order.
-		if !t.recovered && poc >= t.recoveryPOC {
-			t.recovered, c.broken = true, p.MissingRefs > 0
-			for i := range t.slots {
-				if !t.slots[i].NonExisting {
-					t.slots[i].broken = false
-				}
+		// output order, whatever they refer to. Those that precede it stay
+		// Broken while they wait for output.
+		t.recovered, c.damaged = true, p.MissingRefs > 0
+		for i := range t.slots {
+			if q := &t.slots[i]; !q.NonExisting {
+				q.damaged = false
+				q.broken = q.broken && q.PicOrderCnt < t.recoveryPOC
 			}
 		}
-		if poc < t.recoveryPOC {
-			c.broken = true
-		}
 	}
+	c.broken = c.damaged || t.recovering && poc < t.recoveryPOC
 	q := &t.slots[c.slot]
-	q.broken, q.picStruct = c.broken, timing.PicStruct
+	q.broken, q.damaged, q.picStruct = c.broken, c.damaged, timing.PicStruct
 	p.Slot, p.NumSlots, p.PicOrderCnt, p.Broken = c.slot, seq.size+1, poc, c.broken
 	for i := range t.slots {
 		if q := &t.slots[i]; i != c.slot && q.Occupied && (q.ShortTerm || q.LongTerm) {
@@ -499,7 +499,7 @@ func (t *Tracker) generate(h *SliceHeader, p *Picture) {
 			}
 			t.age++
 			t.slots[i] = slot{Slot: Slot{Occupied: true, ShortTerm: k != setLong, LongTerm: k == setLong,
-				NonExisting: true, PicOrderCnt: r.PicOrderCnt}, broken: true, age: t.age}
+				NonExisting: true, PicOrderCnt: r.PicOrderCnt}, broken: true, damaged: true, age: t.age}
 			r.Slot, r.NonExisting = i, true
 			p.NonExisting = append(p.NonExisting, i)
 		}
