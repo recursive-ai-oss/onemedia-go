@@ -245,7 +245,6 @@ func videoTrack(codec string, private, p []byte, ct *container.Track) (needKeyfr
 	v.Rotation = rotation(find(p, idProjection))
 
 	colour := find(p, idColour)
-	siting := uintValue(find(colour, idSitingVert), 0)
 	var declared *codecconf.CICP
 	mx, tr, pr, rg := find(colour, idMatrix), find(colour, idTransfer), find(colour, idPrimaries), find(colour, idRange)
 	if mx != nil || tr != nil || pr != nil || rg != nil {
@@ -290,7 +289,7 @@ func videoTrack(codec string, private, p []byte, ct *container.Track) (needKeyfr
 		info, ok = codecconf.AV1(private, declared)
 	case "V_VP9":
 		ct.Codec, ct.CodecString = container.CodecVP9, "vp09"
-		cfg, complete := vp9FromPrivate(private, v.Color, siting)
+		cfg, complete := vp9FromPrivate(private, v.Color)
 		if !complete {
 			// describeVP9 finishes it from the stream.
 			ct.Config = private

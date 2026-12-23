@@ -79,7 +79,6 @@ const (
 	idColour          = 0x55B0
 	idMatrix          = 0x55B1
 	idBitsPerChannel  = 0x55B2
-	idSitingVert      = 0x55B8
 	idRange           = 0x55B9
 	idTransfer        = 0x55BA
 	idPrimaries       = 0x55BB
