@@ -42,7 +42,7 @@
 // A slice segment that does not parse, a dependent one with [ErrMissingSlice]
 // among them, cannot be decoded: leave it out.
 //
-// # Time and size of output
+// # Output and time
 //
 // A picture is shown at the time of the packet that was decoded into its slot,
 // not at that of the packet during which it comes out: pictures are held back

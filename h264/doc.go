@@ -36,7 +36,7 @@
 //	err = t.End(&done)
 //	rest = t.Flush(rest[:0])
 //
-// # Time and size of output
+// # Output and time
 //
 // A picture is shown at the time of the packet that was decoded into its slot,
 // not at that of the packet during which it comes out: pictures are held back

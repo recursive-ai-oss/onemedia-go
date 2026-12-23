@@ -25,7 +25,7 @@
 //		}
 //	}
 //
-// # Time and size of output
+// # Output and time
 //
 // VP9 does not reorder: a picture in Picture.Output or Done.Output is shown at
 // the time of the packet during whose Begin or End it came out, not of the one
