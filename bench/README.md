@@ -26,6 +26,14 @@ nothing. `./run.sh -c 1 -t 1x` shows quickly that everything runs, and
 Versions are in `go.mod`. All are Go code; libraries that use cgo or carry a C
 or WebAssembly build of another one are left out.
 
+## Assembly
+
+Where a competitor has assembly, the bar is against its build without it, and
+its default build is shown beside it. None of the packages these benchmarks
+build, the readers above and their dependencies included, has any on amd64 or
+arm64 outside the standard library (`go list -deps -test` shows their assembly
+files), so each is timed once and the table has one competitor column.
+
 Each is used through its public API. Where a library parses the structure but
 does not hand out packets, the benchmark does the rest in the obvious way:
 
