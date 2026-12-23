@@ -309,6 +309,40 @@ func (p *PPS) RowHeights(dst []int, s *SPS) []int {
 	return tileSizes(dst, p.NumTileRowsMinus1, p.RowHeightMinus1, p.UniformSpacing, s.PicHeightInCtbsY())
 }
 
+// tileScanAddress is CtbAddrRsToTs[addr] (equation 6-7): where the coding
+// tree block with raster scan address addr comes in decoding order. p must
+// have passed check for s.
+func (p *PPS) tileScanAddress(s *SPS, addr int) int {
+	if !p.TilesEnabled {
+		return addr
+	}
+	width := s.PicWidthInCtbsY()
+	x, y := addr%width, addr/width
+	left, columns := tileAt(x, p.NumTileColumnsMinus1, p.ColumnWidthMinus1, p.UniformSpacing, width)
+	top, rows := tileAt(y, p.NumTileRowsMinus1, p.RowHeightMinus1, p.UniformSpacing, s.PicHeightInCtbsY())
+	// The tile rows above, the tiles to the left, then the tile's own rows.
+	return top*width + left*rows + (y-top)*columns + x - left
+}
+
+// tileAt returns the start and size, along one direction, of the tile that
+// holds block at, in the layout tileSizes gives.
+func tileAt(at, n int, minus1 []uint32, uniform bool, size int) (start, length int) {
+	if uniform {
+		i := n
+		for i > 0 && at < i*size/(n+1) {
+			i--
+		}
+		return i * size / (n + 1), (i+1)*size/(n+1) - i*size/(n+1)
+	}
+	for _, m := range minus1 {
+		if at < start+int(m)+1 {
+			return start, int(m) + 1
+		}
+		start += int(m) + 1
+	}
+	return start, size - start
+}
+
 // ScalingMatrices returns the scaling lists in effect for pictures using p and
 // s, in coded order: those of p if it carries any, else those of s, else the
 // default ones. ok is false when scaling_list_enabled_flag is 0, and every
