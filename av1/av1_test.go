@@ -52,13 +52,18 @@ var delimiter = unit(OBUTemporalDelimiter, nil)
 
 // testSequence is a Main profile sequence header for 352x288 with order hints
 // of 7 bits, CDEF, loop restoration and film grain.
-func testSequence() []byte {
+func testSequence() []byte { return testSequenceLevel(8) }
+
+func testSequenceLevel(level uint64) []byte {
 	w := &writer{}
 	w.u(3, 0).f(0, 0)  // profile, still, reduced
 	w.f(0, 0)          // timing info, initial display delay
 	w.u(5, 0).u(12, 0) // one operating point
-	w.u(5, 8).f(0)     // level, tier
-	w.u(4, 8).u(4, 8)  // width and height bits
+	w.u(5, level)      // level
+	if level > 7 {
+		w.f(0) // tier
+	}
+	w.u(4, 8).u(4, 8) // width and height bits
 	w.u(9, 351).u(9, 287)
 	w.f(0)          // frame ids
 	w.f(0, 1, 1)    // 128x128, filter intra, edge filter
@@ -83,6 +88,7 @@ type testFrame struct {
 	idx       [7]int
 	resilient int
 	hints     [8]int // with resilient
+	size      [2]int // of the frame, when not the sequence's
 }
 
 // header is the frame header of t, without trailing bits.
@@ -96,7 +102,11 @@ func (t testFrame) header() *writer {
 	if !(t.typ == KeyFrame && t.show != 0) {
 		w.f(t.resilient)
 	}
-	w.f(0, 0) // disable_cdf_update, size override
+	override := 0
+	if t.size != [2]int{} {
+		override = 1
+	}
+	w.f(0, override) // disable_cdf_update, frame_size_override_flag
 	w.u(7, uint64(t.hint))
 	intra := t.typ == KeyFrame || t.typ == IntraOnlyFrame
 	if !intra && !resilient {
@@ -117,6 +127,12 @@ func (t testFrame) header() *writer {
 		for _, i := range t.idx {
 			w.u(3, uint64(i))
 		}
+	}
+	if override != 0 {
+		if !intra && !resilient {
+			w.f(0, 0, 0, 0, 0, 0, 0) // found_ref
+		}
+		w.u(9, uint64(t.size[0]-1)).u(9, uint64(t.size[1]-1))
 	}
 	w.f(0) // render size different
 	if !intra {
@@ -282,7 +298,7 @@ func TestSlots(t *testing.T) {
 	}
 
 	// Showing the hidden frame decodes nothing.
-	if out := d.decode(cat(delimiter, showExisting(2))); out != hidden || d.pic.Slot != hidden || !d.f.Header.ShowExistingFrame {
+	if out := d.decode(cat(delimiter, showExisting(2))); out != hidden || d.pic.Slot != -1 || !d.pic.Skip || d.done.Slot != -1 || d.done.Held {
 		t.Errorf("show existing: %d, %+v", out, d.pic)
 	}
 	if o := d.pic.Output[0]; !o.ShowExisting || o.OrderHint != 4 || o.Width != 352 {
@@ -293,6 +309,45 @@ func TestSlots(t *testing.T) {
 	d.decode(cat(delimiter, inter(5, 1, 0b11111001, 1).obu()))
 	if len(d.done.Freed) != 1 || d.done.Freed[0] != k {
 		t.Errorf("freed %v, want the key frame's %d", d.done.Freed, k)
+	}
+}
+
+// The size table of Picture.NewSequence: a change of size alone is not a new
+// sequence, a change of level is.
+func TestNewSequenceAndSize(t *testing.T) {
+	d := &player{t: t}
+	if d.tr.NumSlots() != 0 {
+		t.Errorf("%d slots before the first frame", d.tr.NumSlots())
+	}
+	small := [2]int{176, 144}
+	smallKey, smallIntra, smallInter := key(0), testFrame{typ: IntraOnlyFrame, show: 1, refresh: 2}, inter(1, 1, 4, 0)
+	smallKey.size, smallIntra.size, smallInter.size = small, small, small
+	for i, c := range []struct {
+		packet            []byte
+		sequence, newSize bool
+	}{
+		{cat(testSequence(), key(0).obu()), true, true},
+		{smallKey.obu(), false, true},
+		{smallKey.obu(), false, false},
+		{key(0).obu(), false, true},
+		{smallIntra.obu(), false, true},
+		{inter(1, 1, 4, 0).obu(), false, true},
+		{smallInter.obu(), false, true},
+		{showExisting(0), false, false},
+		{cat(testSequenceLevel(9), key(0).obu()), true, true},
+		{cat(testSequenceLevel(5), inter(1, 1, 0, 0).obu()), true, false},
+	} {
+		d.decode(cat(delimiter, c.packet))
+		if d.pic.NewSequence != c.sequence || d.pic.NewSize != c.newSize {
+			t.Errorf("frame %d: NewSequence %v, NewSize %v", i, d.pic.NewSequence, d.pic.NewSize)
+		}
+	}
+	// The last frame referred to pictures of the old format.
+	if d.pic.MissingRefs != 7 || d.tr.NumSlots() != MaxSlots {
+		t.Errorf("missing %d, %d slots", d.pic.MissingRefs, d.tr.NumSlots())
+	}
+	if out := d.tr.Flush(nil); len(out) != 0 || d.tr.NumSlots() != 0 || d.tr.Slot(0).Occupied {
+		t.Errorf("after Flush: %v, %d slots", out, d.tr.NumSlots())
 	}
 }
 
@@ -311,7 +366,7 @@ func TestShownKeyFrame(t *testing.T) {
 		t.Errorf("freed %v, flags %#x", d.done.Freed, d.f.Header.RefreshFrameFlags)
 	}
 	d.decode(cat(delimiter, inter(10, 1, 0, 7).obu()))
-	if d.pic.NameSlots[0] != second || d.f.Header.OrderHints[Last] != 9 {
+	if d.pic.NameSlots[0] != second || d.f.Header.OrderHints[LastFrame] != 9 {
 		t.Errorf("after: %+v", d.pic)
 	}
 }
@@ -329,8 +384,8 @@ func TestMissingReferences(t *testing.T) {
 	if p.Slot == grey || p.NameSlots != [7]int{grey, grey, grey, grey, grey, grey, grey} {
 		t.Errorf("%+v", p)
 	}
-	if info, ok := d.tr.Slot(grey); !ok || !info.NonExisting {
-		t.Errorf("grey %+v %v", info, ok)
+	if info := d.tr.Slot(grey); !info.Occupied || !info.NonExisting {
+		t.Errorf("grey %+v", info)
 	}
 	// The next frame refers to the decoded one and to a still missing one.
 	d.decode(cat(delimiter, inter(4, 1, 0, 0, 1).obu()))
@@ -338,7 +393,7 @@ func TestMissingReferences(t *testing.T) {
 		t.Errorf("%+v", p)
 	}
 	// An empty entry cannot be shown.
-	if out := d.decode(cat(delimiter, showExisting(5))); out != -1 || p.MissingRefs != 1 || p.Slot != -1 {
+	if out := d.decode(cat(delimiter, showExisting(5))); out != -1 || p.MissingRefs != 1 || p.Slot != -1 || !p.Skip {
 		t.Errorf("show missing: %d %+v", out, p)
 	}
 	// A key frame mends.
@@ -357,10 +412,10 @@ func TestLostFrame(t *testing.T) {
 	lost := testFrame{typ: InterFrame, show: 1, hint: 9, resilient: 1, refresh: 0, idx: [7]int{0, 3, 3, 3, 3, 3, 3}}
 	lost.hints[3] = 8 // entry 3 should hold a frame that never arrived
 	d.decode(cat(delimiter, lost.obu()))
-	if d.pic.MissingRefs != 6 || len(d.pic.NonExisting) != 1 || d.f.Header.ValidRefs != 0b11110111 || d.f.Header.OrderHints[Last2] != 8 {
+	if d.pic.MissingRefs != 6 || len(d.pic.NonExisting) != 1 || d.f.Header.ValidRefs != 0b11110111 || d.f.Header.OrderHints[Last2Frame] != 8 {
 		t.Errorf("%+v valid %08b", d.pic, d.f.Header.ValidRefs)
 	}
-	if info, _ := d.tr.Slot(d.pic.NameSlots[1]); !info.NonExisting || info.OrderHint != 8 {
+	if info := d.tr.Slot(d.pic.NameSlots[1]); !info.NonExisting || info.OrderHint != 8 {
 		t.Errorf("%+v", info)
 	}
 }
@@ -385,15 +440,15 @@ func TestSetFrameRefs(t *testing.T) {
 
 func TestShearValid(t *testing.T) {
 	h := &FrameHeader{GlobalMotion: identityMotion()}
-	if !h.ShearValid(Last) {
+	if !h.ShearValid(LastFrame) {
 		t.Error("identity")
 	}
-	h.GlobalMotion.GmParams[Last][3] = 1 << 14 // 7*|beta| reaches 1<<16
-	if h.ShearValid(Last) {
+	h.GlobalMotion.GmParams[LastFrame][3] = 1 << 14 // 7*|beta| reaches 1<<16
+	if h.ShearValid(LastFrame) {
 		t.Error("shear")
 	}
-	h.GlobalMotion.GmParams[Last] = [6]int32{}
-	if h.ShearValid(Last) || h.ShearValid(Intra) || h.ShearValid(8) {
+	h.GlobalMotion.GmParams[LastFrame] = [6]int32{}
+	if h.ShearValid(LastFrame) || h.ShearValid(IntraFrame) || h.ShearValid(8) {
 		t.Error("zero, intra or out of range")
 	}
 }
@@ -463,6 +518,22 @@ func TestNoAllocations(t *testing.T) {
 	d.decode(next)
 	if n := testing.AllocsPerRun(100, func() { d.decode(next) }); n != 0 {
 		t.Errorf("%v allocations per packet", n)
+	}
+}
+
+func TestConfigSupported(t *testing.T) {
+	for _, c := range []struct {
+		c  Config
+		ok bool
+	}{
+		{Config{}, true},
+		{Config{HighBitdepth: true}, true},
+		{Config{SeqProfile: 1}, false},
+		{Config{SeqProfile: 2, HighBitdepth: true, TwelveBit: true}, false},
+	} {
+		if err := c.c.Supported(); (err == nil) != c.ok || err != nil && !errors.Is(err, errors.ErrUnsupported) {
+			t.Errorf("%+v: %v", c.c, err)
+		}
 	}
 }
 

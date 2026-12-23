@@ -47,3 +47,16 @@ func ParseConfig(rec []byte) (Config, error) {
 	c.ConfigOBUs = rec[4:]
 	return c, nil
 }
+
+// Supported returns nil for the video the package is meant for, profile 0 at 8
+// or 10 bits, and an error wrapping errors.ErrUnsupported otherwise, as
+// [SequenceHeader.Supported] does.
+func (c *Config) Supported() error {
+	depth := 8
+	if c.TwelveBit {
+		depth = 12
+	} else if c.HighBitdepth {
+		depth = 10
+	}
+	return supported(c.SeqProfile, depth)
+}

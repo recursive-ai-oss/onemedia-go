@@ -148,9 +148,9 @@ func (p *Parser) uncompressedHeader(r *bits.Reader, f *Frame) {
 		}
 		h.IsFilterSwitchable = r.Flag()
 		if h.IsFilterSwitchable {
-			h.InterpolationFilter = FilterSwitchable
+			h.InterpolationFilter = Switchable
 		} else {
-			h.InterpolationFilter = uint8(r.U(2))
+			h.InterpolationFilter = InterpolationFilter(r.U(2))
 		}
 		h.IsMotionModeSwitchable = r.Flag()
 		if !h.ErrorResilientMode && s.EnableRefFrameMVs {
@@ -158,9 +158,9 @@ func (p *Parser) uncompressedHeader(r *bits.Reader, f *Frame) {
 		}
 		for i := range RefsPerFrame {
 			hint := hints[h.RefFrameIdx[i]]
-			h.OrderHints[Last+i] = hint
+			h.OrderHints[LastFrame+i] = hint
 			if s.RelativeDist(int(hint), int(h.OrderHint)) > 0 {
-				h.RefFrameSignBias |= 1 << (Last + i)
+				h.RefFrameSignBias |= 1 << (LastFrame + i)
 			}
 		}
 	}
@@ -339,12 +339,12 @@ func setFrameRefs(s *SequenceHeader, h *FrameHeader, hints *[NumRefFrames]uint8)
 	var used [NumRefFrames]bool
 	set := func(name, ref int) {
 		if ref >= 0 {
-			idx[name-Last] = ref
+			idx[name-LastFrame] = ref
 			used[ref] = true
 		}
 	}
-	set(Last, int(h.LastFrameIdx))
-	set(Golden, int(h.GoldFrameIdx))
+	set(LastFrame, int(h.LastFrameIdx))
+	set(GoldenFrame, int(h.GoldFrameIdx))
 	current := 1 << (s.OrderHintBits() - 1)
 	var shifted [NumRefFrames]int
 	for i := range shifted {
@@ -363,11 +363,11 @@ func setFrameRefs(s *SequenceHeader, h *FrameHeader, hints *[NumRefFrames]uint8)
 		}
 		return ref
 	}
-	set(Altref, find(true, true))
-	set(Bwdref, find(true, false))
-	set(Altref2, find(true, false))
-	for _, name := range [...]int{Last2, Last3, Bwdref, Altref2, Altref} {
-		if idx[name-Last] < 0 {
+	set(AltrefFrame, find(true, true))
+	set(BwdrefFrame, find(true, false))
+	set(Altref2Frame, find(true, false))
+	for _, name := range [...]int{Last2Frame, Last3Frame, BwdrefFrame, Altref2Frame, AltrefFrame} {
+		if idx[name-LastFrame] < 0 {
 			set(name, find(false, true))
 		}
 	}
@@ -692,7 +692,7 @@ func skipModeParams(r *bits.Reader, s *SequenceHeader, h *FrameHeader, hints *[N
 		other = second
 	}
 	h.SkipModeAllowed = true
-	h.SkipModeFrame = [2]uint8{uint8(Last + min(forward, other)), uint8(Last + max(forward, other))}
+	h.SkipModeFrame = [2]uint8{uint8(LastFrame + min(forward, other)), uint8(LastFrame + max(forward, other))}
 	h.SkipModePresent = r.Flag()
 }
 
@@ -700,7 +700,7 @@ func skipModeParams(r *bits.Reader, s *SequenceHeader, h *FrameHeader, hints *[N
 // inter frame, with prev as PrevGmParams.
 func globalMotionParams(r *bits.Reader, h *FrameHeader, prev *[NumRefFrames][6]int32) {
 	g := &h.GlobalMotion
-	for name := Last; name <= Altref && r.Err() == nil; name++ {
+	for name := LastFrame; name <= AltrefFrame && r.Err() == nil; name++ {
 		typ := uint8(WarpIdentity)
 		if r.Flag() { // is_global
 			switch {

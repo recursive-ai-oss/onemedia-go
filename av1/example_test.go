@@ -43,7 +43,7 @@ func Example() {
 			for _, out := range pic.Output {
 				fmt.Printf("show slot %d\n", out.Slot)
 			}
-			if !frame.Header.ShowExistingFrame {
+			if !pic.Skip {
 				fmt.Printf("decode %d tile(s) of %dx%d into slot %d\n",
 					len(frame.Tiles), frame.Header.FrameWidth, frame.Header.FrameHeight, pic.Slot)
 			}

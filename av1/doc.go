@@ -23,7 +23,7 @@
 //			complete, err := p.Parse(o, &frame)
 //			if complete {
 //				err = t.Begin(&frame, &pic) // take pic.Output
-//				// Unless frame.Header.ShowExistingFrame, decode
+//				// Unless pic.Skip, decode
 //				// frame.Tiles of packet into pic.Slot.
 //				err = t.End(&done) // take done.Output
 //			}
@@ -34,6 +34,19 @@
 // reports goes to Begin and End, including one that only shows a frame already
 // decoded. Before decoding elsewhere in the stream, call [Parser.Reset] and
 // [Tracker.Reset].
+//
+// # Output and time
+//
+// A picture comes out of Begin ([Picture.Output]) or of End ([Done.Output]),
+// and is shown at the presentation time of the packet being handled when it
+// comes out. That is not always the packet it was decoded from, which may have
+// left it to be shown later. Take [Picture.Output] before recording anything
+// for [Picture.Slot]: the slot decoded into may be one whose picture is being
+// output.
+//
+// [Picture.NewSequence] means the format of the stream changed and no
+// earlier picture is referred to again; [Picture.NewSize] only that the coded
+// size changed.
 //
 // # Slots
 //

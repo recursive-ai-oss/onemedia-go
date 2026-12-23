@@ -4,9 +4,12 @@ package av1
 // eight reference entries and one being decoded.
 const MaxSlots = NumRefFrames + 1
 
-// SlotInfo describes the picture in a slot, with what decoding interfaces ask
-// of a reference.
-type SlotInfo struct {
+// Slot describes the picture in a slot, with what decoding interfaces ask of a
+// reference. The zero value is an empty slot.
+type Slot struct {
+	// Occupied reports that the slot holds a picture: one in a reference
+	// entry, or the one being decoded.
+	Occupied  bool
 	FrameType FrameType // as the picture was decoded
 	OrderHint uint8
 	// SavedOrderHints are the order hints of the picture's own references, by
@@ -56,38 +59,54 @@ type Output struct {
 	// FilmGrain is the grain to add to the picture when showing it, if
 	// ApplyGrain is set.
 	FilmGrain FilmGrain
-	Broken    bool // see [SlotInfo.Broken]
+	Broken    bool // see [Slot.Broken]
 }
 
-// Reference is a picture held for reference.
-type Reference struct {
+// Ref is a picture held for reference.
+type Ref struct {
 	Slot int
-	Info SlotInfo
+	Info Slot
 }
 
 // Picture is what [Tracker.Begin] says about a frame. Its slices are reused by
 // the next call with the same Picture.
 type Picture struct {
-	// Slot is where to decode to. For a shown existing frame there is nothing
-	// to decode and Slot is the slot shown, or -1 if it is missing.
+	// Slot is where to decode to, or -1 when Skip is set.
 	Slot int
+	// Skip reports that there is nothing to decode: the frame header shows an
+	// existing frame, whose slot is in Output unless it is missing.
+	Skip bool
 	// NumSlots is how many slots the stream uses, numbered from 0: always
 	// [MaxSlots].
 	NumSlots int
-	// NewSequence is set on the first frame and when the profile, bit depth,
-	// format or largest frame size changed. Every reference held before has
-	// been dropped.
+	// NewSequence is set on the first frame and when the format of the stream
+	// differs from that of the frame before: the profile, the level or tier of
+	// operating point 0, the bit depth, monochrome, the chroma subsampling or
+	// the largest frame size. Every picture held before has been output or
+	// dropped, so everything may be made anew once Output is taken.
+	//
+	// NewSize is set when the coded size of a decoded frame (FrameWidth,
+	// UpscaledWidth or FrameHeight) differs from that of the frame decoded
+	// before, and on the first one. It promises nothing about earlier
+	// pictures, which a frame may predict from across sizes:
+	//
+	//	frame that changes size  NewSize  NewSequence
+	//	key frame                set      only if the format changed
+	//	intra only frame         set      no
+	//	inter or switch frame    set      no
+	//	shown existing frame     no       no
 	NewSequence bool
+	NewSize     bool
 	// RefSlots gives, before this frame is stored, the slot behind each of the
 	// eight reference entries, -1 for an empty one (ref_frame_map).
 	RefSlots [NumRefFrames]int
-	// NameSlots gives the slot of each of Last to Altref, indexed by name
-	// minus Last: RefSlots[Header.RefFrameIdx[i]]. All are -1 for an intra
+	// NameSlots gives the slot of each of LastFrame to AltrefFrame, indexed by name
+	// minus LastFrame: RefSlots[Header.RefFrameIdx[i]]. All are -1 for an intra
 	// frame.
 	NameSlots [RefsPerFrame]int
 	// References are the pictures the entries hold, each once, in the order of
 	// their first entry.
-	References []Reference
+	References []Ref
 	// Scaled reports that a reference of this frame is of another size than
 	// the frame, so that predicting from it needs reference scaling.
 	Scaled bool
@@ -98,7 +117,7 @@ type Picture struct {
 	// for missing references. Nothing is decoded into it; fill it before
 	// decoding, with mid grey.
 	NonExisting []int
-	// Broken is [SlotInfo.Broken] as it will be for this picture.
+	// Broken is [Slot.Broken] as it will be for this picture.
 	Broken bool
 	// Output are pictures to take before anything is decoded: the one a shown
 	// existing frame names.
@@ -116,8 +135,8 @@ type Done struct {
 	// Freed lists the slots this call emptied. A slot both in Output and in
 	// Freed is free once its picture is taken.
 	Freed []int
-	// Slot is the slot of the frame, and Held whether a reference entry holds
-	// it now.
+	// Slot is the slot of the frame decoded, and Held whether a reference
+	// entry holds it now. For a shown existing frame they are -1 and false.
 	Slot int
 	Held bool
 }
@@ -126,8 +145,8 @@ type Done struct {
 // frames in decoding order (clauses 7.20 and 7.21). It holds slot numbers,
 // never pixels. The zero value is ready to use.
 //
-// For each frame a [Parser] reports, call Begin, decode it unless it shows an
-// existing frame, and call End. A slot number names a position, not a piece of
+// For each frame a [Parser] reports, call Begin, decode it unless Picture.Skip
+// is set, and call End. A slot number names a position, not a piece of
 // memory: a caller may bind other memory to a slot each time Begin picks it, so
 // that pictures still on screen stay untouched.
 //
@@ -135,9 +154,10 @@ type Done struct {
 // reported in [Picture].
 type Tracker struct {
 	entries [NumRefFrames]uint8 // slot plus one, 0 when empty
-	slots   [MaxSlots]SlotInfo
+	slots   [MaxSlots]Slot
 
 	sequence sequenceShape
+	size     [3]int // of the frame decoded last
 	open     bool
 	cur      struct {
 		slot         int
@@ -153,6 +173,8 @@ type sequenceShape struct {
 	depth      int
 	mono       bool
 	subX, subY uint8
+	level      uint8 // of operating point 0
+	tier       uint8
 	width      int
 	height     int
 }
@@ -161,16 +183,30 @@ type sequenceShape struct {
 // is output.
 func (t *Tracker) Reset() { *t = Tracker{} }
 
-// Slot returns what slot i holds, and whether it holds anything: a picture in a
-// reference entry, or the one being decoded.
-func (t *Tracker) Slot(i int) (SlotInfo, bool) {
-	if i < 0 || i >= MaxSlots {
-		return SlotInfo{}, false
+// NumSlots is how many slots the stream uses, numbered from 0: 0 before the
+// first frame, else [MaxSlots].
+func (t *Tracker) NumSlots() int {
+	if t.sequence == (sequenceShape{}) {
+		return 0
 	}
-	if t.held()>>i&1 == 0 && !(t.open && !t.cur.showExisting && t.cur.slot == i) {
-		return SlotInfo{}, false
+	return MaxSlots
+}
+
+// Flush ends the stream and resets the tracker. No picture of AV1 waits to be
+// output, so it returns dst as it was.
+func (t *Tracker) Flush(dst []Output) []Output {
+	t.Reset()
+	return dst
+}
+
+// Slot returns what slot i holds. It is empty (not Occupied) unless a
+// reference entry holds it or it is being decoded into.
+func (t *Tracker) Slot(i int) Slot {
+	if i < 0 || i >= MaxSlots ||
+		t.held()>>i&1 == 0 && !(t.open && !t.cur.showExisting && t.cur.slot == i) {
+		return Slot{}
 	}
-	return t.slots[i], true
+	return t.slots[i]
 }
 
 // held is the set of slots the entries refer to, one bit each.
@@ -238,6 +274,7 @@ func (t *Tracker) Begin(f *Frame, p *Picture) error {
 		profile: s.SeqProfile, depth: s.BitDepth(), mono: s.ColorConfig.MonoChrome,
 		subX: s.ColorConfig.SubsamplingX, subY: s.ColorConfig.SubsamplingY,
 		width: s.MaxFrameWidth(), height: s.MaxFrameHeight(),
+		level: s.OperatingPoints[0].SeqLevelIdx, tier: s.OperatingPoints[0].SeqTier,
 	}
 	if shape != t.sequence {
 		t.sequence = shape
@@ -252,6 +289,7 @@ func (t *Tracker) Begin(f *Frame, p *Picture) error {
 	}
 
 	if h.ShowExistingFrame {
+		p.Skip = true
 		i := h.FrameToShowMapIdx & 7
 		e := t.entries[i]
 		if e == 0 || h.ValidRefs>>i&1 == 0 || t.slots[e-1].NonExisting {
@@ -265,7 +303,7 @@ func (t *Tracker) Begin(f *Frame, p *Picture) error {
 			o.TemporalID, o.SpatialID = f.TemporalID, f.SpatialID
 			// The header carries the grain that load_grain_params() loaded.
 			o.FilmGrain = h.FilmGrain
-			p.Slot, p.Broken = slot, o.Broken
+			p.Broken = o.Broken
 			p.Output = append(p.Output, o)
 			t.cur.slot = slot
 		}
@@ -301,7 +339,8 @@ func (t *Tracker) Begin(f *Frame, p *Picture) error {
 		for missing>>first&1 == 0 {
 			first++
 		}
-		t.slots[slot] = SlotInfo{
+		t.slots[slot] = Slot{
+			Occupied:  true,
 			FrameType: InterFrame, OrderHint: h.RefOrderHint[first],
 			FrameWidth: h.FrameWidth, UpscaledWidth: h.UpscaledWidth, FrameHeight: h.FrameHeight,
 			RenderWidth: h.RenderWidth, RenderHeight: h.RenderHeight,
@@ -331,7 +370,8 @@ func (t *Tracker) Begin(f *Frame, p *Picture) error {
 	p.Freed = appendFreed(p.Freed, before, t.held())
 
 	slot := t.emptySlot()
-	t.slots[slot] = SlotInfo{
+	t.slots[slot] = Slot{
+		Occupied:                 true,
 		FrameType:                h.FrameType,
 		OrderHint:                h.OrderHint,
 		SavedOrderHints:          h.OrderHints,
@@ -351,6 +391,8 @@ func (t *Tracker) Begin(f *Frame, p *Picture) error {
 		Broken:                   broken,
 	}
 	p.Slot, p.Broken = slot, broken
+	size := [3]int{h.FrameWidth, h.UpscaledWidth, h.FrameHeight}
+	p.NewSize, t.size = size != t.size, size
 	t.cur.slot = slot
 	t.open = true
 	return nil
@@ -362,7 +404,7 @@ func (t *Tracker) references(p *Picture) {
 		p.RefSlots[i] = int(e) - 1
 		if e != 0 && seen>>(e-1)&1 == 0 {
 			seen |= 1 << (e - 1)
-			p.References = append(p.References, Reference{Slot: int(e - 1), Info: t.slots[e-1]})
+			p.References = append(p.References, Ref{Slot: int(e - 1), Info: t.slots[e-1]})
 		}
 	}
 }
@@ -375,7 +417,7 @@ func (t *Tracker) End(d *Done) error {
 	}
 	t.open = false
 	slot := t.cur.slot
-	*d = Done{Output: d.Output[:0], Freed: d.Freed[:0], Slot: slot}
+	*d = Done{Output: d.Output[:0], Freed: d.Freed[:0], Slot: -1}
 	before := t.held()
 	if !t.cur.showExisting {
 		before |= 1 << slot
@@ -389,7 +431,9 @@ func (t *Tracker) End(d *Done) error {
 	}
 	after := t.held()
 	d.Freed = appendFreed(d.Freed, before, after)
-	d.Held = slot >= 0 && after>>slot&1 != 0
+	if !t.cur.showExisting {
+		d.Slot, d.Held = slot, after>>slot&1 != 0
+	}
 	if !t.cur.showExisting && t.cur.show {
 		o := t.output(slot)
 		o.TemporalID, o.SpatialID = t.slots[slot].TemporalID, t.slots[slot].SpatialID

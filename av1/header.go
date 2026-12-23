@@ -12,16 +12,16 @@ const (
 )
 
 // The reference frame names, which index the arrays of eight in a frame
-// header. RefFrameIdx and the others of seven are indexed by name minus Last.
+// header. RefFrameIdx and the others of seven are indexed by name minus LastFrame.
 const (
-	Intra = iota
-	Last
-	Last2
-	Last3
-	Golden
-	Bwdref
-	Altref2
-	Altref
+	IntraFrame   = 0
+	LastFrame    = 1
+	Last2Frame   = 2
+	Last3Frame   = 3
+	GoldenFrame  = 4
+	BwdrefFrame  = 5
+	Altref2Frame = 6
+	AltrefFrame  = 7
 )
 
 // Constants of clause 3.
@@ -52,16 +52,18 @@ const (
 	divLutPrecBits   = 14
 	segLvlRefFrame   = 5
 	segLvlAltQ       = 0
-	switchableFilter = 4
 )
 
-// The values of interpolation_filter.
+// InterpolationFilter is interpolation_filter.
+type InterpolationFilter uint8
+
+// The interpolation filters.
 const (
-	FilterEighttap       = 0
-	FilterEighttapSmooth = 1
-	FilterEighttapSharp  = 2
-	FilterBilinear       = 3
-	FilterSwitchable     = switchableFilter
+	Eighttap       InterpolationFilter = 0
+	EighttapSmooth InterpolationFilter = 1
+	EighttapSharp  InterpolationFilter = 2
+	Bilinear       InterpolationFilter = 3
+	Switchable     InterpolationFilter = 4 // chosen block by block
 )
 
 // The values of TxMode.
@@ -288,7 +290,7 @@ type FrameHeader struct {
 	FrameRefsShortSignaling bool
 	LastFrameIdx            uint8
 	GoldFrameIdx            uint8
-	// RefFrameIdx is the reference entry each of Last to Altref uses, sent or
+	// RefFrameIdx is the reference entry each of LastFrame to AltrefFrame uses, sent or
 	// derived by the set frame refs process (clause 7.8).
 	RefFrameIdx          [RefsPerFrame]uint8
 	DeltaFrameIDMinus1   [RefsPerFrame]uint32
@@ -296,7 +298,7 @@ type FrameHeader struct {
 	FoundRef             int8                 // the i of a found_ref of 1, or -1
 	AllowHighPrecisionMV bool
 	IsFilterSwitchable   bool
-	InterpolationFilter  uint8
+	InterpolationFilter  InterpolationFilter
 
 	IsMotionModeSwitchable   bool
 	UseRefFrameMVs           bool
@@ -394,10 +396,10 @@ func (h *FrameHeader) AllLossless() bool {
 }
 
 // ShearValid is warpValid of the setup shear process (clause 7.11.3.6) for the
-// global motion of a reference name, Last to Altref: whether its parameters
+// global motion of a reference name, LastFrame to AltrefFrame: whether its parameters
 // can be used to warp. Another name gives false.
 func (h *FrameHeader) ShearValid(name int) bool {
-	if name < Last || name > Altref {
+	if name < LastFrame || name > AltrefFrame {
 		return false
 	}
 	p := &h.GlobalMotion.GmParams[name]

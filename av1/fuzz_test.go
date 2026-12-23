@@ -44,7 +44,7 @@ func run(t *testing.T, p *Parser, tr *Tracker, data []byte) {
 				t.Fatalf("tile %+v of %d bytes", tile, len(data))
 			}
 		}
-		for i := range Altref + 1 {
+		for i := range AltrefFrame + 1 {
 			f.Header.ShearValid(i)
 		}
 		f.Header.CodedLossless()

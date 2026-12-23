@@ -169,11 +169,15 @@ func (s *SequenceHeader) RelativeDist(a, b int) int {
 // cannot do it tests ColorConfig.MonoChrome. Otherwise the error wraps
 // errors.ErrUnsupported and says why. Parsing and tracking work either way.
 func (s *SequenceHeader) Supported() error {
+	return supported(s.SeqProfile, s.BitDepth())
+}
+
+func supported(profile uint8, depth int) error {
 	switch {
-	case s.SeqProfile != 0:
-		return fmt.Errorf("av1: seq_profile %d: %w", s.SeqProfile, errors.ErrUnsupported)
-	case s.BitDepth() > 10:
-		return fmt.Errorf("av1: %d-bit video: %w", s.BitDepth(), errors.ErrUnsupported)
+	case profile != 0:
+		return fmt.Errorf("av1: seq_profile %d: %w", profile, errors.ErrUnsupported)
+	case depth > 10:
+		return fmt.Errorf("av1: %d-bit video: %w", depth, errors.ErrUnsupported)
 	}
 	return nil
 }
