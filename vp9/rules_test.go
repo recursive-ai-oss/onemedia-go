@@ -72,3 +72,17 @@ func TestSignBias(t *testing.T) {
 		}
 	}
 }
+
+// A header that shows an existing frame has the sizes of that frame, the render
+// size included.
+func TestShownRenderSize(t *testing.T) {
+	s := stream{t: t}
+	k := keyFrame(64, 64)
+	k.render = [2]int{80, 48}
+	s.decode(k.bytes())
+	s.decode(showExisting(0))
+	h := &s.f.Header
+	if h.FrameWidth != 64 || h.RenderWidth != 80 || h.RenderHeight != 48 {
+		t.Fatalf("%dx%d shown at %dx%d", h.FrameWidth, h.FrameHeight, h.RenderWidth, h.RenderHeight)
+	}
+}

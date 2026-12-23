@@ -49,6 +49,7 @@ type testFrame struct {
 	segments      func(*bitWriter) // segmentation_params after the enabled flag
 	tiles         [2]int           // log2 of columns and rows
 	tileData      []int            // size of each tile, one byte each by default
+	render        [2]int           // render size of a key frame, if not the frame size
 }
 
 func (f testFrame) header() []byte {
@@ -79,7 +80,11 @@ func (f testFrame) header() []byte {
 		w.put(24, 0x498342)
 		color()
 		size()
-		w.flag(false)
+		w.flag(f.render != [2]int{})
+		if f.render != [2]int{} {
+			w.put(16, uint32(f.render[0]-1))
+			w.put(16, uint32(f.render[1]-1))
+		}
 	} else {
 		if f.hidden {
 			w.flag(f.intraOnly)
