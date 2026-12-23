@@ -81,7 +81,8 @@ type Video struct {
 type Audio struct {
 	// SampleRate is in frames per second, where a frame is one sample for each
 	// channel. It is 48000 for Opus. [Packet.SkipStart] and [Packet.SkipEnd]
-	// count frames at this rate.
+	// count frames at this rate. For AAC whose configuration declares SBR it is
+	// the SBR output rate, not the core's.
 	SampleRate int
 	// Channels is the number of channels.
 	Channels int

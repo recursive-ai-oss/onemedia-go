@@ -145,6 +145,50 @@ func TestPreroll(t *testing.T) {
 	want(t, r, "v4* v5* a2* v6 v7 a3 a4 a5+320")
 }
 
+// The iTunSMPB tag counts frames of the AAC core and leaves out the SBR
+// decoder's delay of 481 of them.
+func TestGaplessSBR(t *testing.T) {
+	// Backward compatible signalling of SBR and parametric stereo over a mono
+	// core at 22050 Hz, and the same core with nothing declared.
+	sbr := []byte{0x13, 0x88, 0x56, 0xe5, 0xa5, 0x48, 0x80}
+	plain := []byte{0x13, 0x88}
+	// Six access units are 6144 core frames; 2112 of them are priming.
+	tag := func(padding, length int) string {
+		return fmt.Sprintf(" 00000000 00000840 %08X %016X 00000000", padding, length)
+	}
+	for name, c := range map[string]struct {
+		asc       []byte
+		tag       string
+		rate      int
+		duration  int64
+		packets   string
+		after40ms string
+	}{
+		"SBR": {sbr, tag(2032, 2000), 44100, 2000,
+			"a0-2048 a1-2048 a2-1090 a3 a4+1054 a5-2048",
+			"a2*-1090 a3 a4+1054 a5-2048"},
+		"SBR, padding under 481": {sbr, tag(100, 3932), 44100, 3551,
+			"a0-2048 a1-2048 a2-1090 a3 a4 a5",
+			"a2*-1090 a3 a4 a5"},
+		"plain": {plain, tag(2032, 2000), 22050, 2000,
+			"a0-1024 a1-1024 a2-64 a3 a4+1008 a5-1024",
+			"a1*-1024 a2-64 a3 a4+1008 a5-1024"},
+	} {
+		r := open(t, movie(trackSpec{id: 1, timescale: 22050, delta: 1024, samples: names("a", 6), perChunk: 1,
+			asc: c.asc, smpb: c.tag}))
+		tr := r.Tracks()[0]
+		if tr.Audio.SampleRate != c.rate || tr.Duration != c.duration {
+			t.Error(name, "rate and duration", tr.Audio.SampleRate, tr.Duration)
+		}
+		want(t, r, c.packets)
+		// The packet holding 40 ms, and the marks on the one before it, follow
+		// the new start.
+		r.SetPreroll(1, 1, 0)
+		seek(t, r, 40*time.Millisecond)
+		want(t, r, c.after40ms)
+	}
+}
+
 func TestFragments(t *testing.T) {
 	file := fragmented(trackSpec{id: 1, video: true, timescale: 1000, delta: 40},
 		[]string{"f0", "f1"}, []string{"f2", "f3"}, []string{"f4", "f5"})
