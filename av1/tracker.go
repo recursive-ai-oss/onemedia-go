@@ -340,13 +340,16 @@ func (t *Tracker) Begin(f *Frame, p *Picture) error {
 			}
 		}
 		slot := t.emptySlot()
-		first := 0
-		for missing>>first&1 == 0 {
-			first++
+		// The order hint expected of the lowest missing entry.
+		first, hint := NumRefFrames, uint8(0)
+		for name, i := range h.RefFrameIdx {
+			if i := int(i & 7); missing>>i&1 != 0 && i < first {
+				first, hint = i, h.OrderHints[LastFrame+name]
+			}
 		}
 		t.slots[slot] = Slot{
 			Occupied:  true,
-			FrameType: InterFrame, OrderHint: h.RefOrderHint[first],
+			FrameType: InterFrame, OrderHint: hint,
 			FrameWidth: h.FrameWidth, UpscaledWidth: h.UpscaledWidth, FrameHeight: h.FrameHeight,
 			RenderWidth: h.RenderWidth, RenderHeight: h.RenderHeight,
 			NonExisting: true, Broken: true,

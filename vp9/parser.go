@@ -9,8 +9,9 @@ import (
 // refState is what a header needs to know of the frame in a reference entry.
 // The zero value is an empty entry.
 type refState struct {
-	width, height int
-	color         ColorConfig
+	width, height             int
+	renderWidth, renderHeight int
+	color                     ColorConfig
 }
 
 // state is what carries over from one frame header to the next.
@@ -137,7 +138,7 @@ func (p *Parser) header(r *bits.Reader, h *FrameHeader, s *state) error {
 		ref := &p.refs[h.FrameToShowMapIdx]
 		h.FrameType = NonKeyFrame
 		h.FrameWidth, h.FrameHeight = ref.width, ref.height
-		h.RenderWidth, h.RenderHeight = ref.width, ref.height
+		h.RenderWidth, h.RenderHeight = ref.renderWidth, ref.renderHeight
 		h.ColorConfig = ref.color
 		return r.Err()
 	}
@@ -485,7 +486,11 @@ func (p *Parser) commit(h *FrameHeader, s *state) {
 	newFormat := differentFormat(p.last.color, s.color)
 	s.width, s.height, s.shown = h.FrameWidth, h.FrameHeight, h.ShowFrame
 	p.last = *s
-	ref := refState{width: h.FrameWidth, height: h.FrameHeight, color: h.ColorConfig}
+	ref := refState{
+		width: h.FrameWidth, height: h.FrameHeight,
+		renderWidth: h.RenderWidth, renderHeight: h.RenderHeight,
+		color: h.ColorConfig,
+	}
 	for i := range p.refs {
 		switch {
 		case h.RefreshFrameFlags>>i&1 != 0:
