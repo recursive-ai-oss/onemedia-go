@@ -72,7 +72,7 @@ const (
 //	MaxTracks       128
 //	MaxSamples      1<<26, per track
 //	MaxFragments    1<<20 movie fragments or clusters
-//	MaxPacketSize   64 MiB
+//	MaxPacketBytes  64 MiB
 //	MaxHeaderBytes  128 MiB of structure held in memory
 //
 // See [container.Limits].
@@ -85,7 +85,7 @@ type Option = container.Option
 // several WithLimits options the last wins.
 func WithLimits(l Limits) Option { return container.WithLimits(l) }
 
-// Error says where in a file something went wrong, in its Offset, Detail and
+// Error says where in a file something went wrong, in its Offset, Reason and
 // Err fields. See [container.Error].
 type Error = container.Error
 

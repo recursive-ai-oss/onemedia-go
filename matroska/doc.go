@@ -33,4 +33,7 @@
 // the clusters. With video or audio selected, Seek may miss a subtitle that
 // began more than ten seconds before the target, even one still showing: finding
 // it would mean reading a sparse track from the start of the file.
+//
+// Open takes options, and the readers give tracks, packets and errors, of the
+// types of the container package.
 package matroska

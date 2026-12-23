@@ -72,7 +72,7 @@ func scale(v uint64, from, to uint32) int64 {
 
 func (r *Reader) parseMoov(moov []byte, at int64) error {
 	if child(moov, "cmov") != nil {
-		return &container.Error{Offset: at, Detail: "mp4: compressed moov box", Err: errors.ErrUnsupported}
+		return &container.Error{Offset: at, Reason: "mp4: compressed moov box", Err: errors.ErrUnsupported}
 	}
 	rotate := matrix{1, 0, 0, 1}
 	if p := child(moov, "mvhd"); len(p) >= 20 {

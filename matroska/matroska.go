@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"recursiveai.org/go/onemedia/container"
+	"recursiveai.org/go/onemedia/internal/options"
 	"recursiveai.org/go/onemedia/internal/source"
 )
 
@@ -151,7 +152,7 @@ func (r *Reader) element(off, limit int64) (element, error) {
 // load reads the payload of e, as far as the file and limit go, into memory.
 func (r *Reader) load(e element, limit int64) ([]byte, error) {
 	end := min(e.end, limit)
-	maxBytes := r.limits.MaxHeaderBytes
+	maxBytes := int64(r.limits.MaxHeaderBytes)
 	if end-e.data > maxBytes {
 		return nil, limitError(e.off, "header element larger than MaxHeaderBytes")
 	}
@@ -166,11 +167,11 @@ func (r *Reader) load(e element, limit int64) ([]byte, error) {
 }
 
 func formatError(off int64, detail string) error {
-	return &container.Error{Offset: off, Detail: "matroska: " + detail, Err: container.ErrFormat}
+	return &container.Error{Offset: off, Reason: "matroska: " + detail, Err: container.ErrFormat}
 }
 
 func limitError(off int64, detail string) error {
-	return &container.Error{Offset: off, Detail: "matroska: " + detail, Err: container.ErrLimit}
+	return &container.Error{Offset: off, Reason: "matroska: " + detail, Err: container.ErrLimit}
 }
 
 // Open reads the structure of the size bytes in ra: the EBML header and the
@@ -188,7 +189,7 @@ func Open(ra io.ReaderAt, size int64, opts ...container.Option) (*Reader, error)
 	if err != nil {
 		return nil, err
 	}
-	r := &Reader{src: src, win: source.NewWindow(src, 512), limits: container.NewOptions(opts...).Limits, scale: 1e6}
+	r := &Reader{src: src, win: source.NewWindow(src, 512), limits: options.Limits(opts), scale: 1e6}
 	if err := r.open(); err != nil {
 		switch {
 		case errors.Is(err, errShort):

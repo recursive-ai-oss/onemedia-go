@@ -332,7 +332,7 @@ func TestLimits(t *testing.T) {
 		}
 	}
 	for name, l := range map[string]container.Limits{
-		"samples": {MaxSamples: 3}, "clusters": {MaxFragments: 2}, "packet": {MaxPacketSize: 1},
+		"samples": {MaxSamples: 3}, "clusters": {MaxFragments: 2}, "packet": {MaxPacketBytes: 1},
 	} {
 		r := open(t, file, container.WithLimits(l))
 		if _, err := drain(r); !errors.Is(err, container.ErrLimit) {

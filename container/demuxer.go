@@ -14,6 +14,10 @@ const SniffLen = 4096
 // allows parallel ReadAt calls, as the io.ReaderAt contract requires. No input makes it
 // panic or loop for ever, and its memory use is bounded by the bytes actually
 // present and by its [Limits], never by a count or size the file declares.
+//
+// The readers of the format packages implement it, and so does the Reader of
+// the parent package. No methods will be added to this interface; further
+// abilities are methods of the readers or separate interfaces.
 type Demuxer interface {
 	// Tracks returns every track in the file, including those it cannot read
 	// (see [Track.Err]). The result is the same on every call and must not be
@@ -51,7 +55,7 @@ type Demuxer interface {
 	// Damage that can be stepped over is skipped. A truncated file yields every
 	// packet that is wholly present and then io.EOF. Damage that cannot be
 	// passed gives an error wrapping [ErrFormat], and data beyond a limit,
-	// including a packet larger than MaxPacketSize, one wrapping [ErrLimit];
+	// including a packet larger than MaxPacketBytes, one wrapping [ErrLimit];
 	// either is returned again on every later call until a Seek. An error from
 	// the underlying reader is returned wrapped and leaves the position where it
 	// was, so the call can be repeated.
