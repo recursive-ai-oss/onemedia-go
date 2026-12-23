@@ -26,6 +26,9 @@ type Reader struct {
 	Name string
 	// Read opens a file held in memory and gives every packet to emit.
 	Read func(data []byte, emit func(Packet)) error
+	// File opens a file on disk and gives every packet to emit, as the
+	// library documents reading one. A reader may have it without Read.
+	File func(path string, emit func(Packet)) error
 	// Open only opens. It is nil where a library has no separate step.
 	Open func(data []byte) error
 	// Seek opens a file and returns a function that seeks to a time and reads
@@ -56,6 +59,22 @@ func DataDir() string {
 		return d
 	}
 	return "data"
+}
+
+// onDisk makes a File of a function that reads an open file.
+func onDisk(read func(f *os.File, size int64, emit func(Packet)) error) func(string, func(Packet)) error {
+	return func(path string, emit func(Packet)) error {
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		st, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		return read(f, st.Size(), emit)
+	}
 }
 
 // Load reads an input.

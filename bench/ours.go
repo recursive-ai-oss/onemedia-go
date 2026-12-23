@@ -3,6 +3,7 @@ package bench
 import (
 	"bytes"
 	"io"
+	"os"
 	"time"
 
 	"recursiveai.org/go/onemedia"
@@ -42,6 +43,13 @@ var ours = Reader{
 		}
 		return readOurs(r, emit)
 	},
+	File: onDisk(func(f *os.File, size int64, emit func(Packet)) error {
+		r, err := onemedia.Open(f, size)
+		if err != nil {
+			return err
+		}
+		return readOurs(r, emit)
+	}),
 	Open: func(data []byte) error {
 		_, err := openOurs(data)
 		return err

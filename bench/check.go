@@ -134,8 +134,8 @@ var (
 	verdictsMu sync.Mutex
 )
 
-// Check says whether a reader does an operation, "read" or "seek", rightly on
-// a file. A panic fails it.
+// Check says whether a reader does an operation, "read", "file" or "seek",
+// rightly on a file. A panic fails it.
 func Check(data []byte, f File, r Reader, op string) (err error) {
 	key := f.Name + "/" + r.Name + "/" + op
 	verdictsMu.Lock()
@@ -154,6 +154,11 @@ func Check(data []byte, f File, r Reader, op string) (err error) {
 	}()
 	if op == "seek" {
 		return checkSeek(data, r)
+	}
+	if op == "file" {
+		r.Read = func(_ []byte, emit func(Packet)) error {
+			return r.File(filepath.Join(DataDir(), f.File), emit)
+		}
 	}
 	return checkRead(data, f.File, r)
 }

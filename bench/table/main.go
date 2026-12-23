@@ -16,7 +16,7 @@ const ours = "onemedia"
 
 type key struct{ row, op string }
 
-type result struct{ ns, rate, core []float64 }
+type result struct{ ns, rate, core, alloc []float64 }
 
 func median(v []float64) float64 {
 	if len(v) == 0 {
@@ -76,6 +76,8 @@ func main() {
 					r.ns = append(r.ns, v)
 				case "MB/s":
 					r.rate = append(r.rate, v)
+				case "B/op":
+					r.alloc = append(r.alloc, v)
 				case "%core":
 					r.core = append(r.core, v)
 				}
@@ -93,6 +95,10 @@ func main() {
 				t = fmt.Sprintf("%.3f%% of a core at 60 fps", median(r.core))
 			} else if len(r.rate) > 0 {
 				t += fmt.Sprintf(" (%.0f MB/s)", median(r.rate))
+			}
+			// Reading from disk, what each loads or copies matters too.
+			if k.op == "file" && len(r.alloc) > 0 {
+				t += fmt.Sprintf(" %.3g MB allocated", median(r.alloc)/1e6)
 			}
 			return t
 		}

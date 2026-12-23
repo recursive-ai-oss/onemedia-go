@@ -32,7 +32,12 @@ func TestCorrect(t *testing.T) {
 		t.Run(f.Name, func(t *testing.T) {
 			data := load(t, f.File)
 			for _, r := range f.Readers {
-				report(t, f.Name, "read", r.Name, Check(data, f, r, "read"))
+				if r.Read != nil {
+					report(t, f.Name, "read", r.Name, Check(data, f, r, "read"))
+				}
+				if r.File != nil {
+					report(t, f.Name, "file", r.Name, Check(data, f, r, "file"))
+				}
 				if r.Seek != nil {
 					report(t, f.Name, "seek", r.Name, Check(data, f, r, "seek"))
 				}

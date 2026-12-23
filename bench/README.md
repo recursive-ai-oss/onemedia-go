@@ -60,7 +60,18 @@ listed under the table with the reason and is not timed for that input.
 
 ## What is timed
 
-- **read**: open the file from memory and read every packet. The bar.
+- **read**: open the file from memory and read every packet. The bar. The
+  benchmarks of mp4ff and go-mp4 hand out slices of that memory, so no packet
+  is copied; the others give the caller each packet in bytes of its own.
+- **file**: open the file on disk and give every packet's bytes, as a player
+  would, with what each reader loads and copies included and its total
+  allocation shown. Each is used as it documents reading a file: mp4ff both
+  ways, `ReadMP4File` loading all of it (`mp4ff-whole`, packets pointing into
+  the loaded file) and `DecModeLazyMdat` with one `MdatBox.CopyData` for each
+  chunk or track run; go-mp4, which reads no media itself, a `ReadAt` for each
+  chunk. Readers that take only an `io.Reader` get a `bufio.Reader`, except
+  go-mkvparse, which has `ParsePath`. The file is in the operating system's
+  cache after the first read.
 - **open**: open only, where a library has that step. Libraries read different
   amounts here.
 - **seek**: one seek in an open file and the next video packet.
