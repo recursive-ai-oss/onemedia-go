@@ -90,11 +90,11 @@ type Picture struct {
 	// before, and on the first one. It promises nothing about earlier
 	// pictures, which a frame may predict from across sizes:
 	//
-	//	frame that changes size  NewSize  NewSequence
-	//	key frame                set      only if the format changed
-	//	intra only frame         set      no
-	//	inter or switch frame    set      no
-	//	shown existing frame     no       no
+	//	frame that changes size  NewSequence                 NewSize
+	//	key frame                only if the format changed  set
+	//	intra only frame         no                          set
+	//	inter or switch frame    no                          set
+	//	shown existing frame     no                          no
 	NewSequence bool
 	NewSize     bool
 	// RefSlots gives, before this frame is stored, the slot behind each of the
@@ -192,9 +192,14 @@ func (t *Tracker) NumSlots() int {
 	return MaxSlots
 }
 
-// Flush ends the stream and resets the tracker. No picture of AV1 waits to be
-// output, so it returns dst as it was.
+// Flush ends the stream: it ends the frame in progress, if any, appends its
+// output to dst and resets the tracker. No other picture waits for output.
 func (t *Tracker) Flush(dst []Output) []Output {
+	if t.open {
+		var d Done
+		_ = t.End(&d)
+		dst = append(dst, d.Output...)
+	}
 	t.Reset()
 	return dst
 }
