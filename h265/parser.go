@@ -14,10 +14,24 @@ type Parser struct {
 	buf    []byte // unescaped bytes of the unit being parsed
 
 	// The last independent slice segment header, which dependent segments
-	// continue.
+	// continue, and the tile scan address of the last segment of its slice
+	// read. haveIndep is false once the slice can no longer be continued.
 	indep     SliceHeader
+	lastAddr  int
 	haveIndep bool
 }
+
+// StartPacket tells the parser that the NAL units of another packet, or access
+// unit, follow: a dependent slice segment then needs the slice it continues
+// among them, and otherwise [Parser.ParseSlice] returns [ErrMissingSlice].
+// Call it before each packet of a container; with a byte stream, call it at
+// each picture boundary found in it. Without the call a dependent segment
+// whose picture lost its first slices can take the values of a slice of an
+// earlier picture, when its address is higher than that of the last segment
+// read; a caller who never calls StartPacket loses only this protection.
+// A slice lost between two others of one picture is not detected either way:
+// the headers do not say where a slice segment ends.
+func (p *Parser) StartPacket() { p.haveIndep = false }
 
 // VPS returns the video parameter set with the given id, or nil.
 func (p *Parser) VPS(id int) *VPS {

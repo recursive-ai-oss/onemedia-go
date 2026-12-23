@@ -59,6 +59,7 @@ func Example() {
 	check(err)
 	check(parser.AddConfig(config))
 	for _, packet := range packets {
+		parser.StartPacket() // a slice continues nothing of an earlier packet
 		nals, err = h265.AppendNALs(nals[:0], packet, config.LengthSize)
 		check(err)
 		// The bitstream to hand to a decoder, and where each slice starts.

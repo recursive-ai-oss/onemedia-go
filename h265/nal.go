@@ -18,6 +18,11 @@ func formatError(format string, args ...any) error {
 	return fmt.Errorf("%w: h265: "+format, append([]any{ErrFormat}, args...)...)
 }
 
+// ErrMissingSlice reports a dependent slice segment whose slice the parser
+// does not have: it was lost or did not parse, or the segment is out of order.
+// The segment cannot be decoded. It matches [ErrFormat] too.
+var ErrMissingSlice = fmt.Errorf("%w: h265: dependent slice segment without the slice it continues", ErrFormat)
+
 // NALType is nal_unit_type (Table 7-1).
 type NALType uint8
 

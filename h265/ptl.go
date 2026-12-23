@@ -125,6 +125,7 @@ func (t *ProfileTierLevel) parse(r *bits.Reader, profilePresent bool, maxSub int
 		s := &t.SubLayer[i]
 		if !s.ProfilePresent {
 			s.Profile = profile
+			s.Profile.TierFlag = false // inferred to be 0, not from above
 		}
 		if !s.LevelPresent {
 			s.LevelIDC = level

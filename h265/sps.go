@@ -187,6 +187,14 @@ func ParseSPS(nal []byte) (*SPS, error) {
 	}
 	s.MaxTransformHierarchyDepthInter = int(r.UEMax(4))
 	s.MaxTransformHierarchyDepthIntra = int(r.UEMax(4))
+	if r.Err() == nil {
+		// Clause 7.4.3.2.1: no deeper than from a coding tree block to the
+		// smallest transform block.
+		deepest := s.CtbLog2SizeY() - (s.Log2MinLumaTransformBlockSizeMinus2 + 2)
+		if s.MaxTransformHierarchyDepthInter > deepest || s.MaxTransformHierarchyDepthIntra > deepest {
+			return nil, formatError("transform hierarchy deeper than %d", deepest)
+		}
+	}
 	s.ScalingListEnabled = r.Flag()
 	if s.ScalingListEnabled {
 		s.ScalingListDataPresent = r.Flag()
@@ -204,6 +212,11 @@ func ParseSPS(nal []byte) (*SPS, error) {
 		s.Log2MinPCMLumaCodingBlockSizeMinus3 = int(r.UEMax(2))
 		s.Log2DiffMaxMinPCMLumaCodingBlockSize = int(r.UEMax(2))
 		s.PCMLoopFilterDisabled = r.Flag()
+		if r.Err() == nil {
+			if err := s.checkPCM(); err != nil {
+				return nil, err
+			}
+		}
 	}
 	n := int(r.UEMax(64))
 	for i := 0; i < n && r.Err() == nil; i++ {
@@ -238,6 +251,20 @@ func ParseSPS(nal []byte) (*SPS, error) {
 		return nil, r.Err()
 	}
 	return s, nil
+}
+
+// checkPCM applies the ranges clause 7.4.3.2.1 gives the PCM elements.
+func (s *SPS) checkPCM() error {
+	if s.PCMSampleBitDepthLumaMinus1+1 > s.BitDepthLuma() ||
+		s.ChromaArrayType() != 0 && s.PCMSampleBitDepthChromaMinus1+1 > s.BitDepthChroma() {
+		return formatError("PCM samples deeper than the picture's")
+	}
+	lo := s.Log2MinPCMLumaCodingBlockSizeMinus3 + 3
+	hi := lo + s.Log2DiffMaxMinPCMLumaCodingBlockSize
+	if lo < min(s.MinCbLog2SizeY(), 5) || hi > min(s.CtbLog2SizeY(), 5) {
+		return formatError("PCM coding blocks of 1<<%d to 1<<%d", lo, hi)
+	}
+	return nil
 }
 
 func (s *SPS) parseExtensions(r *bits.Reader) {

@@ -13,6 +13,7 @@
 //	cfg, err := h265.ParseConfig(track.Config)
 //	err = p.AddConfig(cfg)
 //	for each packet {
+//		p.StartPacket()
 //		nals, err = h265.AppendNALs(nals[:0], packet, cfg.LengthSize)
 //		for _, n := range nals {
 //			switch {
@@ -37,6 +38,9 @@
 //	}
 //	err = t.End(&done)
 //	rest = t.Flush(rest[:0])
+//
+// A slice segment that does not parse, a dependent one with [ErrMissingSlice]
+// among them, cannot be decoded: leave it out.
 //
 // The package example is a complete version of this loop. An EndOfSequence
 // unit ends the packet it is in, so call [Tracker.End] for the picture in

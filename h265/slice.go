@@ -221,16 +221,23 @@ func (h *SliceHeader) EntryPoints(dst []int, n NAL) ([]int, error) {
 const headerPrefix = 512
 
 // ParseSlice parses the header of a slice segment into h. It needs the
-// parameter sets the header names, and for a dependent slice segment the
-// independent one before it to have been parsed by p: without it the error is
-// ErrFormat, and the segment cannot be decoded. A unit of a layer above 0 is
-// an errors.ErrUnsupported error. On an error h holds no usable header.
+// parameter sets the header names. A dependent slice segment also needs the
+// slice it continues: p must have parsed its independent segment, and every
+// segment given to p since must have parsed and come before this one in the
+// picture. Otherwise the error is [ErrMissingSlice]; see [Parser.StartPacket].
+// A unit of a layer above 0 is an errors.ErrUnsupported error. When a slice
+// segment of layer 0 does not parse, h holds no usable header and no later
+// dependent segment can continue the slice before.
 func (p *Parser) ParseSlice(n NAL, h *SliceHeader) error {
-	if !n.Type.IsSlice() || len(n.Data) < 3 {
+	if !n.Type.IsSlice() {
 		return formatError("not a slice segment")
 	}
 	if n.LayerID != 0 {
 		return fmt.Errorf("h265: slice of layer %d: %w", n.LayerID, errors.ErrUnsupported)
+	}
+	if len(n.Data) < 3 {
+		h.SPS, h.PPS, p.haveIndep = nil, nil, false
+		return formatError("slice segment of %d bytes", len(n.Data))
 	}
 	src := n.Data[2:]
 	limit := min(len(src), headerPrefix)
@@ -253,6 +260,7 @@ func (p *Parser) ParseSlice(n NAL, h *SliceHeader) error {
 		p.indep, p.haveIndep = *h, true
 		p.indep.EntryPointOffsetMinus1, p.indep.ExtensionData = nil, nil
 	}
+	p.lastAddr = h.PPS.tileScanAddress(h.SPS, h.SegmentAddress)
 	return nil
 }
 
@@ -314,8 +322,12 @@ func (p *Parser) parseSlice(n NAL, rbsp []byte, h *SliceHeader) error {
 	entries, ext := h.EntryPointOffsetMinus1[:0], h.ExtensionData[:0]
 	if dependent {
 		i := &p.indep
-		if !p.haveIndep || i.PPS != pps || i.SPS != sps || i.NALType != n.Type || i.SegmentAddress >= address {
-			return formatError("dependent slice segment without the slice it continues")
+		// Segments are sent in increasing tile scan order (clause
+		// 7.4.2.4.5), so one at or before the last read continues another
+		// slice, one not seen.
+		if !p.haveIndep || i.PPS != pps || i.SPS != sps || i.NALType != n.Type || i.TemporalID != n.TemporalID ||
+			pps.tileScanAddress(sps, address) <= p.lastAddr {
+			return ErrMissingSlice
 		}
 		*h = *i
 	} else {
@@ -457,9 +469,9 @@ func (h *SliceHeader) parseIndependent(r *bits.Reader) error {
 		h.SliceCrQPOffset = int(r.SERange(-12, 12))
 	}
 	if pps.SCCExtension.SliceActQPOffsetsPresent {
-		h.SliceActYQPOffset = int(r.SERange(-24, 24))
-		h.SliceActCbQPOffset = int(r.SERange(-24, 24))
-		h.SliceActCrQPOffset = int(r.SERange(-24, 24))
+		h.SliceActYQPOffset = int(r.SERange(-12, 12))
+		h.SliceActCbQPOffset = int(r.SERange(-12, 12))
+		h.SliceActCrQPOffset = int(r.SERange(-12, 12))
 	}
 	if pps.RangeExtension.ChromaQPOffsetListEnabled {
 		h.CUChromaQPOffsetEnabled = r.Flag()
