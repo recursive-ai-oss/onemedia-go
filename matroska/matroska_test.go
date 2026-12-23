@@ -190,6 +190,19 @@ func film(cueTimes, cueTo []int) []byte {
 	return movie([][]byte{videoTrack(1, "V_VP8"), audioTrack(2)}, clusters, cueTimes, cueTo)
 }
 
+// misplaced moves every CueClusterPosition three bytes into its cluster.
+func misplaced(file []byte) []byte {
+	position := append(idBytes(0xF1), size(8)...)
+	for at := 0; ; {
+		i := bytes.Index(file[at:], position)
+		if i < 0 {
+			return file
+		}
+		at += i + len(position) + 8
+		file[at-1] += 3
+	}
+}
+
 // firstOf returns, per track, the first packet that r reads, and the first not
 // marked Discard.
 func firstOf(t *testing.T, r *matroska.Reader) string {
@@ -220,7 +233,7 @@ func TestSeek(t *testing.T) {
 		"cues late":  film(good, []int{5, 7, 9, 9, 9}),
 		"cues early": film(good, []int{0, 0, 0, 0, 0}),
 		"one cue":    film([]int{1600}, []int{8}),
-		"not a cue":  bytes.Replace(film(good, []int{0, 2, 4, 6, 8}), []byte{0xE7, 1, 0, 0, 0}, []byte{0xE8, 1, 0, 0, 0}, 0),
+		"not a cue":  misplaced(film(good, []int{0, 2, 4, 6, 8})),
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := open(t, file)
