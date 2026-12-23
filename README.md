@@ -21,7 +21,7 @@ if err != nil {
 for _, t := range r.Tracks() {
 	fmt.Println(t.ID, t.Kind, t.CodecString) // 1 video avc1.64001f
 }
-if err := r.Seek(30 * time.Second); err != nil {
+if err := r.Seek(30 * time.Second); err != nil { // to the last keyframe before it
 	log.Fatal(err)
 }
 var p onemedia.Packet
@@ -34,6 +34,7 @@ for {
 		log.Fatal(err)
 	}
 	// p.Data is one compressed picture or piece of sound, for your decoder.
+	// The next ReadPacket reuses it.
 }
 ```
 
