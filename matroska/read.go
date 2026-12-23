@@ -119,7 +119,7 @@ func (r *Reader) nextBlock(c *cursor, b *block) error {
 			return io.EOF
 		}
 		e, err := r.element(c.pos, limit)
-		if errors.Is(err, errShort) || errors.Is(err, errDamage) {
+		if err != nil && (errors.Is(err, errShort) || errors.Is(err, errDamage)) {
 			if err := r.resync(c); err != nil {
 				return err
 			}
@@ -182,7 +182,7 @@ func (r *Reader) nextBlock(c *cursor, b *block) error {
 		case idBlockGroup:
 			found, err = r.parseGroup(c, b, e.data, min(e.end, limit))
 		}
-		if errors.Is(err, errShort) || errors.Is(err, errDamage) {
+		if err != nil && (errors.Is(err, errShort) || errors.Is(err, errDamage)) {
 			err = nil // a damaged block is dropped
 		}
 		if err != nil {
@@ -315,10 +315,20 @@ func (r *Reader) parseBlock(c *cursor, b *block, off, end, limit int64) (bool, e
 		return h[0], nil
 	}
 
-	number, _, err := vintAt()
+	// The track number, the relative time and the flags, in one piece. A block
+	// too short for them is dropped whatever its track.
+	h, err := peek(1, 1)
 	if err != nil {
 		return false, err
 	}
+	if h[0] == 0 {
+		return false, errDamage
+	}
+	length := bits.LeadingZeros8(h[0]) + 1
+	if h, err = peek(length+3, length+3); err != nil {
+		return false, err
+	}
+	number, _ := vint(h)
 	i := -1
 	for j := range r.parsed {
 		if r.parsed[j].number == number {
@@ -329,12 +339,8 @@ func (r *Reader) parseBlock(c *cursor, b *block, off, end, limit int64) (bool, e
 	if i < 0 {
 		return false, nil
 	}
-	h, err := peek(3, 3)
-	if err != nil {
-		return false, err
-	}
-	rel, flags := int16(be.Uint16(h)), h[2]
-	p += 3
+	rel, flags := int16(be.Uint16(h[length:])), h[length+2]
+	p += int64(length) + 3
 
 	count := 1
 	if flags&0x06 != 0 {
@@ -719,7 +725,7 @@ func (r *Reader) ReadPacket(p *container.Packet) error {
 			r.err = limitError(f.off, "packet larger than MaxPacketBytes")
 			return r.err
 		}
-		data, err := r.src.Append(append(p.Data[:0], t.prefix...), f.off, f.size, math.MaxInt64)
+		data, err := r.win.Append(append(p.Data[:0], t.prefix...), f.off, f.size, math.MaxInt64)
 		switch {
 		case errors.Is(err, io.ErrUnexpectedEOF):
 			// The file is shorter than it was said to be.

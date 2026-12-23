@@ -19,7 +19,7 @@ func (b *boxes) next() (typ string, payload []byte, at int, ok bool) {
 		return "", nil, 0, false
 	}
 	size, head := uint64(be.Uint32(rest)), 8
-	typ = string(rest[4:8])
+	typ = fourCC(rest[4:8])
 	switch size {
 	case 0:
 		size = uint64(len(rest))
@@ -60,4 +60,26 @@ func table(p []byte, stride int) []byte {
 	}
 	n := min(int64(be.Uint32(p[4:])), int64((len(p)-8)/stride))
 	return p[8 : 8+int(n)*stride]
+}
+
+// fourCC returns b as a string, without allocating one for the types met in
+// every movie fragment.
+func fourCC(b []byte) string {
+	switch string(b) {
+	case "mfhd":
+		return "mfhd"
+	case "traf":
+		return "traf"
+	case "tfhd":
+		return "tfhd"
+	case "tfdt":
+		return "tfdt"
+	case "trun":
+		return "trun"
+	case "moof":
+		return "moof"
+	case "mdat":
+		return "mdat"
+	}
+	return string(b)
 }

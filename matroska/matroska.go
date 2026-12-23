@@ -106,35 +106,34 @@ func (r *Reader) bytesAt(off int64, n int) ([]byte, error) {
 // element reads the element header at off, which must end by limit. The errors
 // are errShort, errDamage and those of the underlying reader.
 func (r *Reader) element(off, limit int64) (element, error) {
-	var h [12]byte
-	n := 0
-	need := func(k int) error {
-		if int64(k) > limit-off {
+	// An ID of at most four bytes and a size of at most eight.
+	h, readErr := r.win.Peek(off, 12)
+	if int64(len(h)) > limit-off {
+		h = h[:max(limit-off, 0)]
+	}
+	// short says why the header's first k bytes are not there.
+	short := func(k int) error {
+		if int64(k) > limit-off || errors.Is(readErr, io.ErrUnexpectedEOF) {
 			return errShort
 		}
-		b, err := r.bytesAt(off+int64(n), k-n)
-		if err != nil {
-			return err
-		}
-		n += copy(h[n:k], b)
-		return nil
+		return fmt.Errorf("matroska: %w", readErr)
 	}
-	if err := need(2); err != nil {
-		return element{}, err
+	if len(h) < 2 {
+		return element{}, short(2)
 	}
 	if h[0] < 0x10 {
 		return element{}, errDamage // an ID is at most four bytes
 	}
 	idLen := bits.LeadingZeros8(h[0]) + 1
-	if err := need(idLen + 1); err != nil {
-		return element{}, err
+	if len(h) < idLen+1 {
+		return element{}, short(idLen + 1)
 	}
 	if h[idLen] == 0 {
 		return element{}, errDamage
 	}
-	sizeLen := bits.LeadingZeros8(h[idLen]) + 1
-	if err := need(idLen + sizeLen); err != nil {
-		return element{}, err
+	n := idLen + bits.LeadingZeros8(h[idLen]) + 1
+	if len(h) < n {
+		return element{}, short(n)
 	}
 	e := element{off: off, data: off + int64(n), end: unknownSize}
 	for _, c := range h[:idLen] {
@@ -203,6 +202,8 @@ func Open(ra io.ReaderAt, size int64, opts ...container.Option) (*Reader, error)
 	r.seen, r.from, r.skip = make([]int, n), make([]place, n), make([]bool, n)
 	r.preroll = make([]struct{ packets, frames int }, n)
 	r.rewind()
+	// Only now: opening reads structure, not media.
+	r.win.ReadAhead(32 << 10)
 	return r, nil
 }
 
