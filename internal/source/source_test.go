@@ -176,3 +176,25 @@ func TestWindowAppend(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowPeek(t *testing.T) {
+	file := data(100)
+	for _, stated := range []int64{100, 200} {
+		s, _ := New(bytes.NewReader(file), stated)
+		w := NewWindow(s, 16)
+		for _, c := range []struct{ off, want int }{{0, 8}, {4, 8}, {92, 8}, {96, 4}, {100, 0}, {50, 8}, {99, 1}} {
+			for range 2 {
+				b, err := w.Peek(int64(c.off), 8)
+				if !bytes.Equal(b, file[c.off:c.off+c.want]) || (c.want < 8) != errors.Is(err, io.ErrUnexpectedEOF) {
+					t.Errorf("size %d: Peek(%d): %d bytes, %v", stated, c.off, len(b), err)
+				}
+			}
+		}
+		if _, err := w.Peek(-1, 1); err != core.ErrFormat {
+			t.Error(err)
+		}
+		if _, err := w.Peek(0, 17); err != core.ErrLimit {
+			t.Error(err)
+		}
+	}
+}

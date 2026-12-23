@@ -49,6 +49,30 @@ func (w *Window) Bytes(off int64, n int) ([]byte, error) {
 	return w.buf[i : i+n : i+n], nil
 }
 
+// Peek returns the bytes at off, n of them unless the source ends first. With
+// fewer it also says why, as ReadAt does, and what it returns is still good:
+// the caller decides how many it needs. The same limits as for Bytes apply.
+func (w *Window) Peek(off int64, n int) ([]byte, error) {
+	if off < 0 {
+		return nil, core.ErrFormat
+	}
+	if n > w.size {
+		return nil, core.ErrLimit
+	}
+	want := int(min(int64(n), max(w.src.size-off, 0)))
+	var err error
+	if off < w.off || off-w.off > int64(w.n-want) {
+		err = w.fill(off, want)
+	}
+	// After a failed fill the window starts at off with what arrived.
+	i := int(off - w.off)
+	b := w.buf[i:min(i+want, w.n)]
+	if err == nil && want < n {
+		err = io.ErrUnexpectedEOF
+	}
+	return b, err
+}
+
 // fill reads at off, at least n bytes, which the caller has checked lie within
 // the source.
 func (w *Window) fill(off int64, n int) error {

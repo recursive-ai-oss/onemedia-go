@@ -204,7 +204,15 @@ func (c *tableCursor) next(t *sampleTable, fileSize int64, s *sample) bool {
 			}
 			s.key = c.stss*4 < len(t.stss) && int64(be.Uint32(t.stss[c.stss*4:])) == int64(c.i)+1
 		}
-		c.pass(t, 1)
+		// pass(t, 1), without its loops: both runs are loaded.
+		if c.stts.left > 0 {
+			c.stts.left--
+			c.dts = min(c.dts+int64(c.stts.value), maxTime)
+		}
+		if c.ctts.left > 0 {
+			c.ctts.left--
+		}
+		c.i++
 		c.off += size
 		c.left--
 		return true

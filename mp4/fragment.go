@@ -14,16 +14,23 @@ type run struct {
 	flags             uint32
 	dur, size, sflags uint32 // defaults
 	first             uint32 // flags of the first sample, when flags&4
+	// Where each field lies in an entry, and the entry's length. A field the
+	// entries do not have is at -1.
+	durAt, sizeAt, flagsAt, ctoAt, stride int8
 }
 
-func (r *run) stride() int {
-	n := 0
-	for _, bit := range [...]uint32{0x100, 0x200, 0x400, 0x800} {
-		if r.flags&bit != 0 {
-			n += 4
+// layout sets the places of the fields from the box's flags.
+func (r *run) layout() {
+	n := int8(0)
+	at := func(bit uint32) int8 {
+		if r.flags&bit == 0 {
+			return -1
 		}
+		n += 4
+		return n - 4
 	}
-	return n
+	r.durAt, r.sizeAt, r.flagsAt, r.ctoAt = at(0x100), at(0x200), at(0x400), at(0x800)
+	r.stride = n
 }
 
 // entry returns the fields of sample i, filling in the defaults.
@@ -32,17 +39,20 @@ func (r *run) entry(i uint32) (dur, size, flags, cto uint32) {
 	if i == 0 && r.flags&4 != 0 {
 		flags = r.first
 	}
-	if n := r.stride(); n > 0 {
-		p := r.entries[int(i)*n:]
-		take := func(bit uint32, v *uint32) {
-			if r.flags&bit != 0 {
-				*v, p = be.Uint32(p), p[4:]
-			}
+	if r.stride > 0 {
+		p := r.entries[int(i)*int(r.stride):][:r.stride]
+		if r.durAt >= 0 {
+			dur = be.Uint32(p[r.durAt:])
 		}
-		take(0x100, &dur)
-		take(0x200, &size)
-		take(0x400, &flags)
-		take(0x800, &cto)
+		if r.sizeAt >= 0 {
+			size = be.Uint32(p[r.sizeAt:])
+		}
+		if r.flagsAt >= 0 {
+			flags = be.Uint32(p[r.flagsAt:])
+		}
+		if r.ctoAt >= 0 {
+			cto = be.Uint32(p[r.ctoAt:])
+		}
 	}
 	return
 }
@@ -208,8 +218,8 @@ func (r *Reader) parseTraf(traf []byte, moof, previous int64) int64 {
 		}
 		// A sample count is only as good as the entries that are there; runs
 		// without entries are bounded by the file and the sample limit.
-		if n := x.stride(); n > 0 {
-			x.count = uint32(min(int64(x.count), int64(len(p)/n)))
+		if x.layout(); x.stride > 0 {
+			x.count = uint32(min(int64(x.count), int64(len(p)/int(x.stride))))
 			x.entries = p
 		} else {
 			x.count = uint32(min(int64(x.count), r.src.Size(), int64(r.limits.MaxSamples)+1, 1<<31))

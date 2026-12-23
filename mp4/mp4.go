@@ -73,7 +73,7 @@ func (r *Reader) header(off int64) (h header, err error) {
 		return h, endOfFile(err)
 	}
 	size := uint64(be.Uint32(b))
-	h = header{typ: string(b[4:8]), off: off, body: off + 8}
+	h = header{typ: fourCC(b[4:8]), off: off, body: off + 8}
 	switch size {
 	case 0:
 		h.end = r.src.Size()

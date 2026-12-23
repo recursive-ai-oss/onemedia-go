@@ -250,7 +250,13 @@ func (r *Reader) fill(i int, s *sample, data []byte, p *container.Packet) {
 		p.Discard = outside
 	case container.KindAudio:
 		if rate := ct.Audio.SampleRate; rate > 0 {
-			frames := func(ticks int64) int64 { return scale(uint64(max(ticks, 0)), t.timescale, uint32(rate)) }
+			frames := func(ticks int64) int64 {
+				// The usual timescale of sound is its sample rate.
+				if uint32(rate) == t.timescale {
+					return min(max(ticks, 0), maxTime)
+				}
+				return scale(uint64(max(ticks, 0)), t.timescale, uint32(rate))
+			}
 			stored := frames(s.dur)
 			decoded := stored
 			// A last sample shorter than the codec's frame is how the end of
