@@ -37,6 +37,11 @@ type Reader struct {
 
 var _ container.Demuxer = (*Reader)(nil)
 
+// readAhead is the most read in one call when packets are read in turn.
+const readAhead = 32 << 10
+
+func newWindow(src source.Source) *source.Window { return source.NewWindow(src, 512) }
+
 // Sniff reports whether head, the start of a file, begins an MP4 or QuickTime
 // file.
 func Sniff(head []byte) bool {
@@ -109,7 +114,7 @@ func Open(ra io.ReaderAt, size int64, opts ...container.Option) (*Reader, error)
 	if err != nil {
 		return nil, err
 	}
-	r := &Reader{src: src, win: source.NewWindow(src, 512), limits: options.Limits(opts)}
+	r := &Reader{src: src, win: newWindow(src), limits: options.Limits(opts)}
 	for off := int64(0); ; {
 		h, err := r.header(off)
 		if err == io.EOF {
@@ -134,6 +139,8 @@ func Open(ra io.ReaderAt, size int64, opts ...container.Option) (*Reader, error)
 			return nil, err
 		}
 		r.rewind()
+		// Only now: opening reads structure, not media.
+		r.win.ReadAhead(readAhead)
 		return r, nil
 	}
 }
@@ -144,7 +151,7 @@ func (r *Reader) load(buf []byte, h header) ([]byte, error) {
 	if h.end-h.body > maxBytes {
 		return buf, &container.Error{Offset: h.off, Reason: h.typ + " box larger than MaxHeaderBytes", Err: container.ErrLimit}
 	}
-	buf, err := r.src.Append(buf[:0], h.body, h.end-h.body, maxBytes)
+	buf, err := r.win.Append(buf[:0], h.body, h.end-h.body, maxBytes)
 	if err != nil {
 		return buf, fmt.Errorf("mp4: reading the %s box: %w", h.typ, err)
 	}
@@ -242,7 +249,8 @@ func (r *Reader) confirmSize() error {
 		return fmt.Errorf("mp4: %w", err)
 	}
 	if src.Size() < r.src.Size() {
-		r.src, r.win = src, source.NewWindow(src, 512)
+		r.src, r.win = src, newWindow(src)
+		r.win.ReadAhead(readAhead)
 	}
 	r.confirmed = true
 	return nil

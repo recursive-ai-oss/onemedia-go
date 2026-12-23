@@ -203,6 +203,8 @@ func Open(ra io.ReaderAt, size int64, opts ...container.Option) (*Reader, error)
 	r.seen, r.from, r.skip = make([]int, n), make([]place, n), make([]bool, n)
 	r.preroll = make([]struct{ packets, frames int }, n)
 	r.rewind()
+	// Only now: opening reads structure, not media.
+	r.win.ReadAhead(32 << 10)
 	return r, nil
 }
 
