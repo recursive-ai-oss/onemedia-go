@@ -187,6 +187,22 @@ func TestRecoveryPoint(t *testing.T) {
 	}
 }
 
+// A picture that precedes the recovery point in output order stays Broken when
+// it is still waiting for output as decoding recovers.
+func TestRecoveryPointReordered(t *testing.T) {
+	s := newStream(t, 6, 2)
+	s.tr.RecoveryPoint(RecoveryPoint{RecoveryPocCnt: 4})
+	for lsb := 2; lsb <= 10; lsb += 2 {
+		var refs []int
+		if lsb > 2 {
+			refs = []int{-2}
+		}
+		s.decode(s.header(NALTrailR, lsb, refs))
+	}
+	s.show(s.tr.Flush(nil))
+	s.output("2! 4! 6 8 10")
+}
+
 func TestLongTerm(t *testing.T) {
 	s := newStream(t, 4, 0)
 	s.decode(s.header(NALIDRNLP, 0, nil))
