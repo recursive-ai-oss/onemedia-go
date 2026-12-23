@@ -89,4 +89,5 @@ decoding loop for each video codec.
 ## Licence
 
 MIT or Apache-2.0, at your choice ([MIT](LICENSE-MIT),
-[Apache-2.0](LICENSE-APACHE)).
+[Apache-2.0](LICENSE-APACHE)). See
+[third-party notices](THIRD-PARTY-NOTICES.md).
