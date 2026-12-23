@@ -227,7 +227,7 @@ func TestLimits(t *testing.T) {
 			t.Error(name, err)
 		}
 	}
-	for name, l := range map[string]container.Limits{"packet": {MaxPacketSize: 1}, "samples": {MaxSamples: 3}} {
+	for name, l := range map[string]container.Limits{"packet": {MaxPacketBytes: 1}, "samples": {MaxSamples: 3}} {
 		if _, err := drain(open(t, file, container.WithLimits(l))); !errors.Is(err, container.ErrLimit) {
 			t.Error(name, err)
 		}

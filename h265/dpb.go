@@ -3,7 +3,7 @@ package h265
 // MaxSlots is the largest number of slots a [Tracker] uses: 16 pictures of
 // decoded picture buffer and one more, so that there is room whatever a damaged
 // stream asks for.
-const MaxSlots = maxDpbSize + 1
+const MaxSlots = 17
 
 // Slot is the state of one position of the decoded picture buffer.
 type Slot struct {
@@ -67,13 +67,21 @@ type Picture struct {
 	// of the decoded picture buffer and one more. It changes only when
 	// NewSequence is set.
 	NumSlots int
-	// NewSequence is set on the first picture and when the picture size,
-	// format or buffer size changed. Every picture held before has been put
-	// in Output or dropped, so buffers may be reallocated once Output is
-	// taken.
+	// NewSequence is set on the first picture and whenever the stream format
+	// differs from that of the picture before: general_profile_idc,
+	// general_tier_flag, general_level_idc, chroma_format_idc, either bit
+	// depth, the coded size or NumSlots. Every picture held before has been
+	// put in Output or dropped (and listed in Freed), so everything made for
+	// the stream, buffers and decoder alike, may be made anew once Output is
+	// taken. The pictures in that Output belong to the old format: their size
+	// and cropping are those of the sequence parameter set they were decoded
+	// with. A skipped picture never sets it.
 	NewSequence bool
-	IRAP        bool // an intra random access point picture
-	IDR         bool // an IDR picture
+	// NewSize is set on the first picture and when the coded size differs from
+	// that of the picture before. In H.265 it comes only with NewSequence.
+	NewSize bool
+	IRAP    bool // an intra random access point picture
+	IDR     bool // an IDR picture
 	// NoRaslOutput is NoRaslOutputFlag, set on an IRAP picture that starts a
 	// coded video sequence.
 	NoRaslOutput bool
@@ -165,6 +173,8 @@ type Tracker struct {
 
 type sequence struct {
 	width, height, chroma, depthLuma, depthChroma, size int
+	profile, level                                      uint8
+	tier                                                bool
 }
 
 type current struct {
@@ -259,7 +269,10 @@ func (t *Tracker) Begin(h *SliceHeader, p *Picture) error {
 	}
 
 	seq := sequence{sps.PicWidthInLumaSamples, sps.PicHeightInLumaSamples, sps.ChromaFormatIDC,
-		sps.BitDepthLuma(), sps.BitDepthChroma(), min(max(sps.DPBSize(), 1), maxDpbSize)}
+		sps.BitDepthLuma(), sps.BitDepthChroma(), min(max(sps.DPBSize(), 1), maxDpbSize),
+		sps.ProfileTierLevel.General.ProfileIDC, sps.ProfileTierLevel.LevelIDC, sps.ProfileTierLevel.General.TierFlag}
+	// Flushing below forgets the sequence before, so compare first.
+	p.NewSize = !t.started || seq.width != t.sequence.width || seq.height != t.sequence.height
 	if t.started && seq != t.sequence {
 		p.NewSequence = true
 		if !noRasl {
@@ -688,8 +701,8 @@ func (t *Tracker) End(d *Done) error {
 	return nil
 }
 
-// Flush ends the picture in progress, if any, appends to dst every picture
-// still waiting for output and empties the buffer, as at the end of a stream.
+// Flush ends the stream: it ends the picture in progress, if any, appends to
+// dst every picture still waiting, in output order, and resets the tracker.
 func (t *Tracker) Flush(dst []Output) []Output {
 	var d Done
 	if t.open {
@@ -699,5 +712,6 @@ func (t *Tracker) Flush(dst []Output) []Output {
 	var freed [MaxSlots * 2]int
 	f := freed[:0]
 	t.flushAll(&dst, &f)
+	t.Reset()
 	return dst
 }

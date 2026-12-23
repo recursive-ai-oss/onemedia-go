@@ -42,7 +42,7 @@ func (r *Reader) parseSampleEntry(stsd []byte, ct *container.Track, t *track) {
 	}
 	children := entry[fixed:]
 	if typ == "encv" || typ == "enca" {
-		ct.Err = &container.Error{Detail: "mp4: encrypted track", Err: container.ErrEncrypted}
+		ct.Err = &container.Error{Reason: "mp4: encrypted track", Err: container.ErrEncrypted}
 		if f := child(child(children, "sinf"), "frma"); len(f) >= 4 {
 			typ = string(f[:4])
 		}

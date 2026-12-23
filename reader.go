@@ -58,6 +58,18 @@ func Open(r io.ReaderAt, size int64, opts ...Option) (*Reader, error) {
 // be modified.
 func (r *Reader) Tracks() []Track { return r.d.Tracks() }
 
+// Track returns the track with the given ID ([Track].ID, which is what
+// [Packet].Track holds and is not an index into [Reader.Tracks]), and false
+// when there is none.
+func (r *Reader) Track(id int) (Track, bool) {
+	for _, t := range r.d.Tracks() {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return Track{}, false
+}
+
 // Duration returns the length of the presentation, and false when the file does
 // not say and it cannot be found cheaply.
 func (r *Reader) Duration() (time.Duration, bool) { return r.d.Duration() }
@@ -91,7 +103,7 @@ func (r *Reader) SetPreroll(track, packets, frames int) { r.d.SetPreroll(track, 
 // Damage that can be stepped over is skipped, and a truncated file yields every
 // packet wholly present and then io.EOF. Damage that cannot be passed gives an
 // error wrapping [ErrFormat], and data beyond a limit, including a packet
-// larger than MaxPacketSize, one wrapping [ErrLimit]; either is returned again
+// larger than MaxPacketBytes, one wrapping [ErrLimit]; either is returned again
 // until a Seek. An error from the underlying reader is returned wrapped and
 // leaves the position where it was, so the call can be repeated.
 func (r *Reader) ReadPacket(p *Packet) error { return r.d.ReadPacket(p) }

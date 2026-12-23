@@ -211,7 +211,7 @@ func TestFrameListsSlidingWindow(t *testing.T) {
 	s.want(ps{name: "F", typ: SliceP, fn: 5, lsb: 40}, "E D C B")
 	// Entries that nothing fills are legal and do not mark pictures broken.
 	s.want(ps{name: "G", typ: SliceP, fn: 6, lsb: 48, n0: 6}, "F E D C - -")
-	if !s.lists.Missing || s.done.MissingRefs {
+	if !s.lists.Missing || s.done.MissingRefs != 0 {
 		t.Errorf("missing %v, done %v", s.lists.Missing, s.done.MissingRefs)
 	}
 	s.take(nil)
@@ -247,8 +247,8 @@ func TestLongTermFrameListsAndModification(t *testing.T) {
 	s.peek(ps{name: "E", typ: SliceP, fn: 4, lsb: 32, nonref: true, n0: 2, mod0: mods{longPic(0)}}, "B* D")
 	// A modification naming a picture that is not there.
 	s.peek(ps{name: "E", typ: SliceP, fn: 4, lsb: 32, nonref: true, n0: 2, mod0: mods{longPic(5)}}, "- D")
-	if !s.done.MissingRefs {
-		t.Error("MissingRefs not set")
+	if s.done.MissingRefs == 0 {
+		t.Error("MissingRefs is 0")
 	}
 }
 

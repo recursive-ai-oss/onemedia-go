@@ -27,23 +27,23 @@ var (
 type Error struct {
 	// Offset is the position in the file of the structure at fault.
 	Offset int64
-	// Detail says what is wrong. It may be empty.
-	Detail string
+	// Reason says what is wrong. It may be empty.
+	Reason string
 	// Err is the class of the error: ErrFormat, ErrLimit or an error wrapping
 	// errors.ErrUnsupported. It may also wrap a cause.
 	Err error
 }
 
-// Error returns the class, the detail and the offset.
+// Error returns the class, the reason and the offset.
 func (e *Error) Error() string {
 	class := "onemedia: error"
 	if e.Err != nil {
 		class = e.Err.Error()
 	}
-	if e.Detail == "" {
+	if e.Reason == "" {
 		return fmt.Sprintf("%s at offset %d", class, e.Offset)
 	}
-	return fmt.Sprintf("%s: %s at offset %d", class, e.Detail, e.Offset)
+	return fmt.Sprintf("%s: %s at offset %d", class, e.Reason, e.Offset)
 }
 
 // Unwrap returns Err.

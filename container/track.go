@@ -83,6 +83,9 @@ type Audio struct {
 	// channel. It is 48000 for Opus. [Packet.SkipStart] and [Packet.SkipEnd]
 	// count frames at this rate. For AAC whose configuration declares SBR it is
 	// the SBR output rate, not the core's.
+	// Where SBR is not declared, this is the core's rate even for a stream that
+	// carries it, and a decoder that finds it gives twice the rate: scale
+	// SkipStart, SkipEnd and the frames given to SetPreroll between the two.
 	SampleRate int
 	// Channels is the number of channels.
 	Channels int

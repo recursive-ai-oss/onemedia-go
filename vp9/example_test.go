@@ -45,7 +45,7 @@ func Example() {
 				return
 			}
 			show(pic.Output)
-			if !frame.Header.ShowExistingFrame {
+			if !pic.Skip {
 				// Hand the hardware frame.Header, frame.Data, frame.Tiles,
 				// pic.NameSlots, and pic.Slot to decode into.
 				fmt.Printf("  decode into slot %d\n", pic.Slot)

@@ -73,6 +73,7 @@ func (t *Tracker) RefLists(h *SliceHeader, l *RefLists) error {
 		lists = 2
 	}
 	var full [2]entries
+	missing := 0 // references this slice names that are not there
 	t.initialLists(h.Type == SliceB, &full)
 	for x := range lists {
 		n := h.NumRefIdxL0ActiveMinus1 + 1
@@ -91,15 +92,17 @@ func (t *Tracker) RefLists(h *SliceHeader, l *RefLists) error {
 			}
 		}
 		init := t.refs(l.buf[2+x][:0], list[:n])
+		absent := 0
 		if modified {
-			t.modify(list[:n+1], mods)
+			absent = t.modify(list[:n+1], mods)
 		}
-		final := t.refs(l.buf[x][:0], list[:n])
 		// A list may be longer than the references there are; a slice with
 		// none at all has lost them.
 		if full[x].n == 0 {
-			t.cur.missing = true
+			absent = n
 		}
+		missing += absent
+		final := t.refs(l.buf[x][:0], list[:n])
 		for _, e := range list[:n] {
 			if e.slot < 0 {
 				l.Missing = true
@@ -111,6 +114,7 @@ func (t *Tracker) RefLists(h *SliceHeader, l *RefLists) error {
 			l.L1, l.InitL1 = final, init
 		}
 	}
+	t.cur.inLists = max(t.cur.inLists, missing)
 	return nil
 }
 
@@ -236,7 +240,7 @@ func (t *Tracker) alternate(out *entries, f *frames, long bool) {
 }
 
 // modify is clause 8.2.4.3. list has one entry more than the list has.
-func (t *Tracker) modify(list []entry, mods []RefPicListModification) {
+func (t *Tracker) modify(list []entry, mods []RefPicListModification) (absent int) {
 	c := &t.cur
 	n := len(list) - 1
 	currPicNum, maxPicNum := int64(c.frameNum), int64(c.maxFrameNum)
@@ -246,7 +250,7 @@ func (t *Tracker) modify(list []entry, mods []RefPicListModification) {
 	pred := currPicNum
 	for idx, m := range mods {
 		if idx >= n {
-			return
+			break
 		}
 		long := m.IDC == 2
 		var picNum int32
@@ -269,7 +273,7 @@ func (t *Tracker) modify(list []entry, mods []RefPicListModification) {
 		if s, fields := t.findPicNum(picNum, long); s >= 0 {
 			e = entry{slot: int8(s), fields: fields, long: long, picNum: picNum}
 		} else {
-			c.missing = true
+			absent++
 		}
 		copy(list[idx+1:], list[idx:n])
 		list[idx] = e
@@ -284,4 +288,5 @@ func (t *Tracker) modify(list []entry, mods []RefPicListModification) {
 			list[k] = noEntry
 		}
 	}
+	return absent
 }

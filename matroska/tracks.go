@@ -183,7 +183,7 @@ func contentEncodings(p []byte) (frames, private []byte, err error) {
 			settings: find(comp, idContentCompSettings),
 		}
 		if e.kind == 1 {
-			return nil, nil, &container.Error{Detail: "matroska: encrypted track", Err: container.ErrEncrypted}
+			return nil, nil, &container.Error{Reason: "matroska: encrypted track", Err: container.ErrEncrypted}
 		}
 		if len(list) == 8 {
 			return nil, nil, fmt.Errorf("matroska: more than 8 content encodings: %w", errors.ErrUnsupported)

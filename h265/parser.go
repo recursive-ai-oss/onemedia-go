@@ -33,6 +33,10 @@ type Parser struct {
 // the headers do not say where a slice segment ends.
 func (p *Parser) StartPacket() { p.haveIndep = false }
 
+// Reset is for a seek: it keeps the parameter sets and forgets the slice that
+// a dependent slice segment would continue, as [Parser.StartPacket] does.
+func (p *Parser) Reset() { p.haveIndep = false }
+
 // VPS returns the video parameter set with the given id, or nil.
 func (p *Parser) VPS(id int) *VPS {
 	if id < 0 || id >= len(p.vps) {

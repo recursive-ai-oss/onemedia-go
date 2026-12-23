@@ -191,7 +191,7 @@ func TestTruncationAndDamage(t *testing.T) {
 	}
 	want(t, r, ErrFormat, "v0")
 
-	r = open(t, sample, WithLimits(Limits{MaxPacketSize: 1}))
+	r = open(t, sample, WithLimits(Limits{MaxPacketBytes: 1}))
 	want(t, r, ErrLimit)
 	want(t, r, ErrLimit)
 }

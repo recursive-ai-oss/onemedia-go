@@ -59,6 +59,9 @@ type NAL struct {
 	Offset int
 }
 
+// IsSlice reports whether the unit is a slice to decode; see [NALType.IsSlice].
+func (n NAL) IsSlice() bool { return n.Type.IsSlice() }
+
 // ParseNAL reads the header byte of a NAL unit. It refers to data rather than
 // copying it. An empty unit, or one with forbidden_zero_bit set, is an
 // ErrFormat error.

@@ -4,8 +4,9 @@ package vp9
 // eight reference entries and one being decoded.
 const MaxSlots = NumRefFrames + 1
 
-// SlotInfo describes the picture in a slot.
-type SlotInfo struct {
+// Slot is what one slot holds. The zero value is a slot that holds nothing.
+type Slot struct {
+	Occupied  bool
 	FrameType FrameType // as the picture was decoded
 	IntraOnly bool
 
@@ -34,28 +35,48 @@ type Output struct {
 	Width, Height             int
 	RenderWidth, RenderHeight int
 	ColorConfig               ColorConfig
-	Broken                    bool // see [SlotInfo.Broken]
+	Broken                    bool // see [Slot.Broken]
 }
 
-// Reference is a picture held for reference.
-type Reference struct {
+// Ref is a picture held for reference.
+type Ref struct {
 	Slot int
-	Info SlotInfo
+	Info Slot
 }
 
 // Picture is what [Tracker.Begin] says about a frame. Its slices are reused by
 // the next call with the same Picture.
 type Picture struct {
-	// Slot is where to decode to. For a shown existing frame there is nothing
-	// to decode and Slot is the slot shown, or -1 if it is missing.
+	// Skip reports that there is nothing to decode: the frame header only shows
+	// a picture already decoded, which is Output[0], or names one that is
+	// missing, and Output is empty. Call End as for any frame.
+	Skip bool
+	// Slot is where to decode to, -1 with Skip.
 	Slot int
 	// NumSlots is how many slots the stream uses, numbered from 0: always
 	// [MaxSlots].
 	NumSlots int
-	// NewSequence is set on the first frame and when the profile, bit depth or
-	// subsampling changed. Every reference held before has been dropped. A
-	// change of size alone is not a new sequence: VP9 predicts across sizes.
+	// NewSequence is set on the first frame and whenever the stream format
+	// differs from that of the picture before: the profile, bit depth or
+	// subsampling, as the key or intra-only frame that gives them has it, or
+	// the coded size of a key frame. Every reference held before has been
+	// dropped (and listed in Freed), so everything made for the stream,
+	// buffers and decoder alike, may be made anew once Output is taken.
+	//
+	// A change of coded size sets it only on a key frame, which replaces every
+	// reference. VP9 predicts across sizes, so other frames of a new size may
+	// still need the pictures held:
+	//
+	//	frame of a new size   NewSequence  NewSize
+	//	key frame             set          set
+	//	intra-only frame      -            set
+	//	inter frame           -            set
+	//	shown existing frame  -            -
 	NewSequence bool
+	// NewSize is set on the first frame and when the coded size, FrameWidth by
+	// FrameHeight, differs from that of the frame decoded before. It promises
+	// nothing about the pictures held.
+	NewSize bool
 	// RefSlots gives, before this frame is stored, the slot behind each of the
 	// eight reference entries, -1 for an empty one.
 	RefSlots [NumRefFrames]int
@@ -65,7 +86,7 @@ type Picture struct {
 	NameSlots [RefsPerFrame]int
 	// References are the pictures the entries hold, each once, in the order of
 	// their first entry.
-	References []Reference
+	References []Ref
 	// Scaled reports that a reference of this frame is of another size than
 	// the frame, so that predicting from it needs reference scaling.
 	Scaled bool
@@ -80,7 +101,7 @@ type Picture struct {
 	// for missing references. Nothing is decoded into it; fill it before
 	// decoding, with mid grey.
 	NonExisting []int
-	// Broken is [SlotInfo.Broken] as it will be for this picture.
+	// Broken is [Slot.Broken] as it will be for this picture.
 	Broken bool
 	// Output are pictures to take before anything is decoded: the one a shown
 	// existing frame names.
@@ -98,8 +119,8 @@ type Done struct {
 	// Freed lists the slots this call emptied. A slot both in Output and in
 	// Freed is free once its picture is taken.
 	Freed []int
-	// Slot is the slot of the frame, and Held whether a reference entry holds
-	// it now.
+	// Slot is the slot of the frame, -1 if it was skipped, and Held whether a
+	// reference entry holds it now.
 	Slot int
 	Held bool
 }
@@ -108,8 +129,8 @@ type Done struct {
 // frames in decoding order (clause 8.10). It holds slot numbers, never pixels.
 // The zero value is ready to use.
 //
-// For each frame a [Parser] accepts, call Begin, decode it unless it shows an
-// existing frame, and call End. A slot number names a position, not a piece of
+// For each frame a [Parser] accepts, call Begin, decode it unless Picture.Skip
+// is set, and call End. A slot number names a position, not a piece of
 // memory: a caller may bind other memory to a slot each time Begin picks it, so
 // that pictures still on screen stay untouched.
 //
@@ -121,11 +142,13 @@ type Done struct {
 // reported in [Picture].
 type Tracker struct {
 	entries [NumRefFrames]uint8 // slot plus one, 0 when empty
-	slots   [MaxSlots]SlotInfo
+	slots   [MaxSlots]Slot
 
-	format ColorConfig
-	open   bool
-	cur    struct {
+	format        ColorConfig // BitDepth 0 before the first decoded frame
+	profile       uint8
+	width, height int // of the last frame decoded
+	open          bool
+	cur           struct {
 		slot         int
 		showExisting bool
 		show         bool
@@ -133,20 +156,42 @@ type Tracker struct {
 	}
 }
 
+// Flush ends the stream: it ends the frame in progress, if any, appends its
+// output to dst and resets the tracker. No other picture waits for output.
+func (t *Tracker) Flush(dst []Output) []Output {
+	if t.open {
+		var d Done
+		_ = t.End(&d)
+		dst = append(dst, d.Output...)
+	}
+	t.Reset()
+	return dst
+}
+
+// NumSlots is how many slots the stream uses: [MaxSlots], or 0 before the first
+// decoded frame.
+func (t *Tracker) NumSlots() int {
+	if t.format.BitDepth == 0 {
+		return 0
+	}
+	return MaxSlots
+}
+
 // Reset drops every picture and forgets the stream, as before a seek. Nothing
 // is output.
 func (t *Tracker) Reset() { *t = Tracker{} }
 
-// Slot returns what slot i holds, and whether it holds anything: a picture in a
-// reference entry, or the one being decoded.
-func (t *Tracker) Slot(i int) (SlotInfo, bool) {
+// Slot returns what slot i holds: a picture in a reference entry, or the one
+// being decoded. It is the zero value for a slot that holds neither and when i
+// is out of range.
+func (t *Tracker) Slot(i int) Slot {
 	if i < 0 || i >= MaxSlots {
-		return SlotInfo{}, false
+		return Slot{}
 	}
 	if t.held()>>i&1 == 0 && !(t.open && !t.cur.showExisting && t.cur.slot == i) {
-		return SlotInfo{}, false
+		return Slot{}
 	}
-	return t.slots[i], true
+	return t.slots[i]
 }
 
 // held is the set of slots the entries refer to, one bit each.
@@ -217,6 +262,7 @@ func (t *Tracker) Begin(f *Frame, p *Picture) error {
 	t.cur.refresh = h.RefreshFrameFlags
 
 	if h.ShowExistingFrame {
+		p.Skip = true
 		e := t.entries[h.FrameToShowMapIdx&7]
 		if e == 0 || t.slots[e-1].NonExisting {
 			p.MissingRefs, p.Broken = 1, true
@@ -225,7 +271,7 @@ func (t *Tracker) Begin(f *Frame, p *Picture) error {
 			slot := int(e - 1)
 			o := t.output(slot)
 			o.ShowExisting = true
-			p.Slot, p.Broken = slot, o.Broken
+			p.Broken = o.Broken
 			p.Output = append(p.Output, o)
 			t.cur.slot = slot
 		}
@@ -235,11 +281,17 @@ func (t *Tracker) Begin(f *Frame, p *Picture) error {
 	}
 
 	color := h.ColorConfig
-	if t.format.BitDepth == 0 || differentFormat(t.format, color) {
-		t.format = color
+	first := t.format.BitDepth == 0
+	p.NewSize = first || h.FrameWidth != t.width || h.FrameHeight != t.height
+	// An inter frame carries the colour configuration over, and its profile
+	// bits alone do not start a sequence.
+	if first || differentFormat(t.format, color) || h.IsIntra() && h.Profile != t.profile ||
+		h.FrameType == KeyFrame && p.NewSize {
+		t.format, t.profile = color, h.Profile
 		t.entries = [NumRefFrames]uint8{}
 		p.NewSequence = true
 	}
+	t.width, t.height = h.FrameWidth, h.FrameHeight
 
 	var missing uint8 // entries a reference needs and lacks
 	if !h.IsIntra() {
@@ -253,7 +305,8 @@ func (t *Tracker) Begin(f *Frame, p *Picture) error {
 	if missing != 0 {
 		// One picture stands for all of them.
 		slot := t.emptySlot()
-		t.slots[slot] = SlotInfo{
+		t.slots[slot] = Slot{
+			Occupied:  true,
 			FrameType: NonKeyFrame, ColorConfig: color,
 			FrameWidth: h.FrameWidth, FrameHeight: h.FrameHeight,
 			RenderWidth: h.RenderWidth, RenderHeight: h.RenderHeight,
@@ -287,7 +340,8 @@ func (t *Tracker) Begin(f *Frame, p *Picture) error {
 	p.Freed = appendFreed(p.Freed, before, t.held())
 
 	slot := t.emptySlot()
-	t.slots[slot] = SlotInfo{
+	t.slots[slot] = Slot{
+		Occupied:     true,
 		FrameType:    h.FrameType,
 		IntraOnly:    h.IntraOnly,
 		FrameWidth:   h.FrameWidth,
@@ -309,7 +363,7 @@ func (t *Tracker) references(p *Picture) {
 		p.RefSlots[i] = int(e) - 1
 		if e != 0 && seen>>(e-1)&1 == 0 {
 			seen |= 1 << (e - 1)
-			p.References = append(p.References, Reference{Slot: int(e - 1), Info: t.slots[e-1]})
+			p.References = append(p.References, Ref{Slot: int(e - 1), Info: t.slots[e-1]})
 		}
 	}
 }
@@ -321,12 +375,12 @@ func (t *Tracker) End(d *Done) error {
 		return formatError("End without a Begin")
 	}
 	t.open = false
-	slot := t.cur.slot
-	*d = Done{Output: d.Output[:0], Freed: d.Freed[:0], Slot: slot}
 	if t.cur.showExisting {
-		d.Held = slot >= 0
+		*d = Done{Output: d.Output[:0], Freed: d.Freed[:0], Slot: -1}
 		return nil
 	}
+	slot := t.cur.slot
+	*d = Done{Output: d.Output[:0], Freed: d.Freed[:0], Slot: slot}
 	before := t.held() | 1<<slot
 	for i := range t.entries {
 		if t.cur.refresh>>i&1 != 0 {

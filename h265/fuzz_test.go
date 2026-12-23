@@ -43,7 +43,7 @@ func FuzzParameterSets(f *testing.F) {
 		if errS == nil {
 			var p PPS
 			p.ColumnWidths(nil, s)
-			p.ScalingMatrices(s)
+			p.ScalingMatrix(s)
 			s.Crop()
 		}
 		if errQ == nil {

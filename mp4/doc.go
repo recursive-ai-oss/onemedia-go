@@ -20,4 +20,7 @@
 //
 // A track whose sample description changes part way keeps the first one's
 // codec and configuration.
+//
+// Open takes options, and the readers give tracks, packets and errors, of the
+// types of the container package.
 package mp4

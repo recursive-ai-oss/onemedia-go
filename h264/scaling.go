@@ -106,39 +106,51 @@ func (l *ScalingLists) apply(m *ScalingMatrix) {
 	}
 }
 
-// ScalingMatrix returns the scaling lists in effect for pictures that use p
-// with its sequence parameter set s. Entries are in zig-zag scan order, as the
-// bitstream codes them; see [ScalingMatrix.Raster] for raster order. With no
-// lists signalled every entry is 16.
-func (p *PPS) ScalingMatrix(s *SPS) ScalingMatrix {
+// ScalingMatrix returns the sequence set's scaling lists in effect, after the
+// fall-back rules of Table 7-2 (rule A). Entries are in zig-zag scan order, as
+// the bitstream codes them; see [ScalingMatrix.Raster] for raster order. With
+// no lists signalled every entry is 16.
+func (s *SPS) ScalingMatrix() ScalingMatrix {
 	var m ScalingMatrix
 	if s.SeqScalingMatrixPresent {
-		m.List4x4[0], m.List4x4[3] = default4x4[0], default4x4[1]
-		m.List8x8[0], m.List8x8[1] = default8x8[0], default8x8[1]
+		m.defaultHeads()
 		s.ScalingLists.apply(&m)
-	} else {
-		for i := range m.List4x4 {
-			for j := range m.List4x4[i] {
-				m.List4x4[i][j] = 16
-			}
-		}
-		for i := range m.List8x8 {
-			for j := range m.List8x8[i] {
-				m.List8x8[i][j] = 16
-			}
+		return m
+	}
+	for i := range m.List4x4 {
+		for j := range m.List4x4[i] {
+			m.List4x4[i][j] = 16
 		}
 	}
+	for i := range m.List8x8 {
+		for j := range m.List8x8[i] {
+			m.List8x8[i][j] = 16
+		}
+	}
+	return m
+}
+
+// ScalingMatrix returns the scaling lists in effect for pictures that use p
+// with its sequence parameter set s, in the same order as [SPS.ScalingMatrix],
+// which it equals when p signals no lists.
+func (p *PPS) ScalingMatrix(s *SPS) ScalingMatrix {
+	m := s.ScalingMatrix()
 	if p.PicScalingMatrixPresent {
 		// Table 7-2: without lists in the sequence set, a head that is not
 		// sent falls back to the default list (rule A), not to the flat one.
 		// With them it keeps the sequence's list (rule B).
 		if !s.SeqScalingMatrixPresent {
-			m.List4x4[0], m.List4x4[3] = default4x4[0], default4x4[1]
-			m.List8x8[0], m.List8x8[1] = default8x8[0], default8x8[1]
+			m.defaultHeads()
 		}
 		p.ScalingLists.apply(&m)
 	}
 	return m
+}
+
+// defaultHeads sets the first list of each fall-back chain to its default.
+func (m *ScalingMatrix) defaultHeads() {
+	m.List4x4[0], m.List4x4[3] = default4x4[0], default4x4[1]
+	m.List8x8[0], m.List8x8[1] = default8x8[0], default8x8[1]
 }
 
 // zigzag returns the raster index, row times n plus column, of each position of

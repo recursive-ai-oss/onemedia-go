@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"recursiveai.org/go/onemedia/container"
+	"recursiveai.org/go/onemedia/internal/options"
 	"recursiveai.org/go/onemedia/internal/source"
 )
 
@@ -46,19 +47,19 @@ func fakeOpen(r io.ReaderAt, size int64, opts ...container.Option) (*fakeDemuxer
 	if err != nil {
 		return nil, err
 	}
-	d := &fakeDemuxer{src: src, win: source.NewWindow(src, 4096), limits: container.NewOptions(opts...).Limits}
+	d := &fakeDemuxer{src: src, win: source.NewWindow(src, 4096), limits: options.Limits(opts)}
 	h, err := d.win.Bytes(0, 5)
 	if err != nil {
-		return nil, &container.Error{Detail: "header", Err: fmt.Errorf("%w: %w", ErrFormat, err)}
+		return nil, &container.Error{Reason: "header", Err: fmt.Errorf("%w: %w", ErrFormat, err)}
 	}
 	n := int(h[4])
 	if n > d.limits.MaxTracks {
-		return nil, &container.Error{Offset: 4, Detail: "too many tracks", Err: ErrLimit}
+		return nil, &container.Error{Offset: 4, Reason: "too many tracks", Err: ErrLimit}
 	}
 	for i := range n {
 		b, err := d.win.Bytes(5+2*int64(i), 2)
 		if err != nil {
-			return nil, &container.Error{Offset: 5, Detail: "tracks", Err: fmt.Errorf("%w: %w", ErrFormat, err)}
+			return nil, &container.Error{Offset: 5, Reason: "tracks", Err: fmt.Errorf("%w: %w", ErrFormat, err)}
 		}
 		d.tracks = append(d.tracks, container.Track{ID: int(b[0]), Kind: container.Kind(b[1]), Timebase: container.Rational{Num: 1, Den: 1000}})
 		d.selected = append(d.selected, true)
@@ -99,7 +100,7 @@ func (d *fakeDemuxer) record(off int64) (rec fakeRecord, err error) {
 	}
 	rec.track = slices.IndexFunc(d.tracks, func(t container.Track) bool { return t.ID == int(h[0]) })
 	if rec.track < 0 {
-		return rec, &container.Error{Offset: off, Detail: "unknown track", Err: ErrFormat}
+		return rec, &container.Error{Offset: off, Reason: "unknown track", Err: ErrFormat}
 	}
 	rec.key = h[1] != 0
 	rec.pts = int64(int32(binary.BigEndian.Uint32(h[2:])))
@@ -128,10 +129,10 @@ func (d *fakeDemuxer) ReadPacket(p *container.Packet) error {
 			d.off = rec.data + rec.length
 			continue
 		}
-		data, err := d.src.Append(p.Data[:0], rec.data, rec.length, int64(d.limits.MaxPacketSize))
+		data, err := d.src.Append(p.Data[:0], rec.data, rec.length, int64(d.limits.MaxPacketBytes))
 		if err != nil {
 			if errors.Is(err, ErrLimit) {
-				d.err = &container.Error{Offset: d.off, Detail: "packet size", Err: err}
+				d.err = &container.Error{Offset: d.off, Reason: "packet size", Err: err}
 				return d.err
 			}
 			p.Data = data

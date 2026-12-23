@@ -78,9 +78,9 @@ type PPS struct {
 	BetaOffsetDiv2                  int  // pps_beta_offset_div2
 	TcOffsetDiv2                    int  // pps_tc_offset_div2
 	ScalingListDataPresent          bool // pps_scaling_list_data_present_flag
-	// ScalingList is nil without pps_scaling_list_data_present_flag. See
-	// [PPS.ScalingMatrices] for the lists in effect.
-	ScalingList                        *ScalingListData
+	// ScalingLists is nil without pps_scaling_list_data_present_flag. See
+	// [PPS.ScalingMatrix] for the lists in effect.
+	ScalingLists                       *ScalingLists
 	ListsModificationPresent           bool // lists_modification_present_flag
 	Log2ParallelMergeLevelMinus2       int  // log2_parallel_merge_level_minus2
 	SliceSegmentHeaderExtensionPresent bool // slice_segment_header_extension_present_flag
@@ -156,8 +156,8 @@ func ParsePPS(nal []byte) (*PPS, error) {
 	}
 	p.ScalingListDataPresent = r.Flag()
 	if p.ScalingListDataPresent {
-		p.ScalingList = new(ScalingListData)
-		p.ScalingList.parse(&r)
+		p.ScalingLists = new(ScalingLists)
+		p.ScalingLists.parse(&r)
 	}
 	p.ListsModificationPresent = r.Flag()
 	p.Log2ParallelMergeLevelMinus2 = int(r.UEMax(4))
@@ -343,23 +343,29 @@ func tileAt(at, n int, minus1 []uint32, uniform bool, size int) (start, length i
 	return start, size - start
 }
 
-// ScalingMatrices returns the scaling lists in effect for pictures using p and
-// s, in coded order: those of p if it carries any, else those of s, else the
-// default ones. ok is false when scaling_list_enabled_flag is 0, and every
-// factor is then flat.
-func (p *PPS) ScalingMatrices(s *SPS) (m ScalingMatrices, ok bool) {
-	if !s.ScalingListEnabled {
-		return m, false
-	}
+// ScalingMatrix returns the scaling lists in effect for pictures of s, before
+// any picture set: those of s if it carries lists, else the default ones, in
+// coded order. With scaling_list_enabled_flag 0 every factor is 16.
+func (s *SPS) ScalingMatrix() ScalingMatrix {
 	switch {
-	case p.ScalingList != nil:
-		return p.ScalingList.matrices(), true
-	case s.ScalingList != nil:
-		return s.ScalingList.matrices(), true
+	case !s.ScalingListEnabled:
+		return flatMatrix()
+	case s.ScalingLists != nil:
+		return s.ScalingLists.matrix()
 	}
-	var d ScalingListData
+	var d ScalingLists
 	d.defaults()
-	return d.matrices(), true
+	return d.matrix()
+}
+
+// ScalingMatrix returns the scaling lists in effect for pictures using p and
+// s, in coded order: those of p if it carries lists, else [SPS.ScalingMatrix].
+// With scaling_list_enabled_flag 0 every factor is 16.
+func (p *PPS) ScalingMatrix(s *SPS) ScalingMatrix {
+	if s.ScalingListEnabled && p.ScalingLists != nil {
+		return p.ScalingLists.matrix()
+	}
+	return s.ScalingMatrix()
 }
 
 // Supported returns nil when a picture using p and s stays within what

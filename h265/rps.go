@@ -4,7 +4,7 @@ import "recursiveai.org/go/onemedia/internal/bits"
 
 // MaxDeltaPocs is the largest number of pictures a short-term reference
 // picture set holds here: the largest decoded picture buffer.
-const MaxDeltaPocs = maxDpbSize
+const MaxDeltaPocs = 16
 
 // ShortTermRefPicSet is st_ref_pic_set() (clause 7.3.7) with the variables
 // clause 7.4.8 derives from it.

@@ -109,10 +109,24 @@ type Picture struct {
 	// the decoded picture buffer and one for the current picture. It changes
 	// only when NewSequence is set.
 	NumSlots int
-	// NewSequence is set on the first picture and when the picture size or the
-	// buffer size changed. Every picture held before has been put in Output or
-	// dropped, so buffers may be reallocated once Output is taken.
+	// NewSequence is set on the first picture and whenever the stream format
+	// differs from that of the picture before: profile_idc, level_idc,
+	// chroma_format_idc, separate_colour_plane_flag, either bit depth, the
+	// coded size, frame_mbs_only_flag or NumSlots. Every picture held before
+	// has been put in Output or dropped (and listed in Freed), so everything
+	// made for the stream, buffers and decoder alike, may be made anew once
+	// Output is taken. The pictures in that Output belong to the old format:
+	// their size and cropping are those of the sequence parameter set they
+	// were decoded with.
 	NewSequence bool
+	// NewSize is set on the first picture and when the coded size differs from
+	// that of the picture before. In H.264 it comes only with NewSequence.
+	NewSize bool
+	// Broken reports what is known at Begin of [Output.Broken]: decoding has
+	// not recovered, or reference frames were lost before this picture. A
+	// reference found missing later, by RefLists or End, shows in
+	// [Done.MissingRefs] and in the picture's Output.
+	Broken bool
 	// References are the frames, field pairs and fields marked as reference
 	// before this picture is decoded, by slot. For a second field they include
 	// the first.
@@ -151,9 +165,13 @@ type Done struct {
 	// those of Begin, reduced after a memory management operation 5.
 	TopOrderCnt    int32
 	BottomOrderCnt int32
-	// MissingRefs reports that a reference list of the picture, or one of its
-	// memory management operations, named a picture that is not there.
-	MissingRefs bool
+	// MissingRefs is the number of references the picture named that are not
+	// there: by its list modifications, in the slice that had most, a slice
+	// with no reference at all counting every entry of its lists; and by its
+	// memory management operations. It is no less than
+	// [Picture.MissingFrames]. Entries left empty because a list is longer
+	// than the references there are do not count.
+	MissingRefs int
 }
 
 // Tracker runs the reference picture logic of H.264 over the pictures of a
@@ -198,9 +216,13 @@ type Tracker struct {
 }
 
 type sequence struct {
-	width, height int
-	framesOnly    bool
-	dpbSize       int
+	profile, level         uint8
+	chroma                 int
+	separatePlanes         bool
+	depthLuma, depthChroma int
+	width, height          int
+	framesOnly             bool
+	dpbSize                int
 }
 
 type recovery struct {
@@ -231,7 +253,9 @@ type current struct {
 	mmco        [maxMemoryManagement]MemoryManagement
 	nmmco       int
 	mmco5       bool
-	missing     bool
+	lost        int // frames lost before the picture
+	inLists     int // absent references a slice names, of the slice with most
+	noTarget    int // operations that named a missing picture
 	unrecovered bool
 }
 
@@ -287,13 +311,20 @@ func (t *Tracker) Begin(h *SliceHeader, p *Picture) error {
 		}
 	}
 	mmco5 := h.HasMMCO5()
-	seq := sequence{s.PicWidthInMbs(), s.FrameHeightInMbs(), s.FrameMbsOnly, s.DPBSize()}
+	seq := sequence{
+		profile: s.ProfileIDC, level: s.LevelIDC,
+		chroma: s.ChromaFormatIDC, separatePlanes: s.SeparateColourPlane,
+		depthLuma: s.BitDepthLuma(), depthChroma: s.BitDepthChroma(),
+		width: s.PicWidthInMbs(), height: s.FrameHeightInMbs(),
+		framesOnly: s.FrameMbsOnly, dpbSize: s.DPBSize(),
+	}
 	changed := !t.started || seq != t.sequence
 	second := !changed && t.pending >= 0 && h.FieldPic && fields != t.pendingField &&
 		h.FrameNum == t.pendingNum && !h.IDR() && !mmco5
 
 	if changed {
 		p.NewSequence = true
+		p.NewSize = !t.started || seq.width != t.sequence.width || seq.height != t.sequence.height
 		if t.started && !h.IDR() {
 			// A new size without an IDR picture: end the old stream here.
 			t.flushAll(&p.Output, &p.Freed)
@@ -342,7 +373,7 @@ func (t *Tracker) Begin(h *SliceHeader, p *Picture) error {
 	*c = current{fields: fields, second: second, idr: h.IDR(), reference: h.Reference(), frameNum: h.FrameNum,
 		type0: s.PicOrderCntType == 0, maxFrameNum: s.MaxFrameNum(), maxRefs: max(s.MaxNumRefFrames, 1),
 		longTermRef: h.LongTermReference, adaptive: h.AdaptiveRefPicMarkingMode, mmco5: mmco5,
-		missing: p.MissingFrames > 0}
+		lost: p.MissingFrames}
 	c.nmmco = copy(c.mmco[:], h.MemoryManagement)
 
 	t.orderCounts(h)
@@ -376,6 +407,7 @@ func (t *Tracker) Begin(h *SliceHeader, p *Picture) error {
 		}
 	}
 	p.NumSlots, p.Unrecovered = t.dpbSize+1, c.unrecovered
+	p.Broken = c.unrecovered || c.lost > 0 || second && t.slots[c.slot].broken
 	for i := range t.slots {
 		q := &t.slots[i]
 		marked, long := q.ShortTerm|q.LongTerm, q.LongTerm != 0
@@ -616,7 +648,8 @@ func (t *Tracker) End(d *Done) error {
 		}
 		t.limitReferences(c.slot, &d.Freed)
 	}
-	q.broken = q.broken || c.unrecovered || c.missing
+	missing := max(c.inLists+c.noTarget, c.lost)
+	q.broken = q.broken || c.unrecovered || missing > 0
 
 	if c.fields != BothFields && !c.second {
 		t.pending, t.pendingField, t.pendingNum = c.slot, c.fields, c.frameNum
@@ -661,7 +694,7 @@ func (t *Tracker) End(d *Done) error {
 	t.started = true
 
 	d.Slot, d.Held = c.slot, q.Occupied
-	d.TopOrderCnt, d.BottomOrderCnt, d.MissingRefs = c.top, c.bottom, c.missing
+	d.TopOrderCnt, d.BottomOrderCnt, d.MissingRefs = c.top, c.bottom, missing
 	return nil
 }
 
@@ -789,7 +822,7 @@ func (t *Tracker) memoryManagement(freed *[]int) (currentLong bool) {
 		case 1, 3:
 			i, fields := t.findPicNum(currPicNum-int32(op.DifferenceOfPicNumsMinus1)-1, false)
 			if i < 0 {
-				c.missing = true
+				c.noTarget++
 				continue
 			}
 			if op.Operation == 1 {
@@ -798,7 +831,7 @@ func (t *Tracker) memoryManagement(freed *[]int) (currentLong bool) {
 			}
 			idx := int(op.LongTermFrameIdx)
 			if idx > t.maxLongTerm {
-				c.missing = true
+				c.noTarget++
 				continue
 			}
 			t.releaseIndex(idx, i, freed)
@@ -812,7 +845,7 @@ func (t *Tracker) memoryManagement(freed *[]int) (currentLong bool) {
 		case 2:
 			i, fields := t.findPicNum(int32(op.LongTermPicNum), true)
 			if i < 0 {
-				c.missing = true
+				c.noTarget++
 				continue
 			}
 			t.unmark(i, fields, freed)
@@ -833,7 +866,7 @@ func (t *Tracker) memoryManagement(freed *[]int) (currentLong bool) {
 		case 6:
 			idx := int(op.LongTermFrameIdx)
 			if idx > t.maxLongTerm {
-				c.missing = true
+				c.noTarget++
 				continue
 			}
 			spare := -1

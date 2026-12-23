@@ -715,8 +715,8 @@ func (r *Reader) ReadPacket(p *container.Packet) error {
 			r.err = limitError(b.off, "more frames in a track than MaxSamples")
 			return r.err
 		}
-		if f.size > int64(r.limits.MaxPacketSize-len(t.prefix)) {
-			r.err = limitError(f.off, "packet larger than MaxPacketSize")
+		if f.size > int64(r.limits.MaxPacketBytes-len(t.prefix)) {
+			r.err = limitError(f.off, "packet larger than MaxPacketBytes")
 			return r.err
 		}
 		data, err := r.src.Append(append(p.Data[:0], t.prefix...), f.off, f.size, math.MaxInt64)

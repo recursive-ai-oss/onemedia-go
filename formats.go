@@ -19,7 +19,8 @@ import (
 //	func Open(r io.ReaderAt, size int64, opts ...container.Option) (*Reader, error)
 //
 // where *Reader implements [container.Demuxer], whose documentation is the
-// contract, and Open applies container.NewOptions to opts. It is registered by
+// contract, and Open takes its limits from
+// opts with internal/options. It is registered by
 // a file of its own in this package, named open_<package>.go:
 //
 //	func init() {

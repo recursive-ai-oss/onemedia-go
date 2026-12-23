@@ -37,7 +37,7 @@ const (
 	MaxRefIdx = 15
 	// MaxLongTermPics is the largest number of long-term entries of a slice
 	// header's reference picture set here.
-	MaxLongTermPics = maxDpbSize
+	MaxLongTermPics = 16
 )
 
 // LongTermPic is one long-term entry of a slice segment header.

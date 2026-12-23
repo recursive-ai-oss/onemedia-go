@@ -5,6 +5,8 @@ import (
 	"math"
 	"testing"
 	"time"
+
+	"recursiveai.org/go/onemedia/internal/core"
 )
 
 func TestRational(t *testing.T) {
@@ -35,15 +37,17 @@ func TestRational(t *testing.T) {
 }
 
 func TestLimitDefaults(t *testing.T) {
-	got := NewOptions(nil, WithLimits(Limits{MaxTracks: 3, MaxSamples: -1})).Limits
-	want := Limits{3, DefaultMaxSamples, DefaultMaxFragments, DefaultMaxPacketSize, DefaultMaxHeaderBytes}
+	var o core.Options
+	WithLimits(Limits{MaxTracks: 3, MaxSamples: -1})(&o)
+	got := Limits(o).WithDefaults()
+	want := Limits{3, DefaultMaxSamples, DefaultMaxFragments, DefaultMaxPacketBytes, DefaultMaxHeaderBytes}
 	if got != want {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
 
 func TestError(t *testing.T) {
-	err := error(&Error{Offset: 12, Detail: "box size", Err: ErrFormat})
+	err := error(&Error{Offset: 12, Reason: "box size", Err: ErrFormat})
 	if !errors.Is(err, ErrFormat) || err.Error() != "onemedia: invalid data: box size at offset 12" {
 		t.Error(err)
 	}

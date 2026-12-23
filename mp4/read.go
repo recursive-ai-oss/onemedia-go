@@ -199,14 +199,14 @@ func (r *Reader) ReadPacket(p *container.Packet) error {
 			r.err = err
 			return err
 		}
-		data, err := r.src.Append(p.Data[:0], s.off, s.size, int64(r.limits.MaxPacketSize))
+		data, err := r.src.Append(p.Data[:0], s.off, s.size, int64(r.limits.MaxPacketBytes))
 		switch {
 		case errors.Is(err, io.ErrUnexpectedEOF):
 			// The file is shorter than it was said to be.
 			l.have, l.end = false, true
 			continue
 		case errors.Is(err, container.ErrLimit):
-			r.err = limitError(s.off, "packet larger than MaxPacketSize")
+			r.err = limitError(s.off, "packet larger than MaxPacketBytes")
 			return r.err
 		case err != nil:
 			p.Data = data

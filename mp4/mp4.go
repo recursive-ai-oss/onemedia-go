@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"recursiveai.org/go/onemedia/container"
+	"recursiveai.org/go/onemedia/internal/options"
 	"recursiveai.org/go/onemedia/internal/source"
 )
 
@@ -108,7 +109,7 @@ func Open(ra io.ReaderAt, size int64, opts ...container.Option) (*Reader, error)
 	if err != nil {
 		return nil, err
 	}
-	r := &Reader{src: src, win: source.NewWindow(src, 512), limits: container.NewOptions(opts...).Limits}
+	r := &Reader{src: src, win: source.NewWindow(src, 512), limits: options.Limits(opts)}
 	for off := int64(0); ; {
 		h, err := r.header(off)
 		if err == io.EOF {
@@ -139,9 +140,9 @@ func Open(ra io.ReaderAt, size int64, opts ...container.Option) (*Reader, error)
 
 // load reads the payload of a box into buf, reusing it.
 func (r *Reader) load(buf []byte, h header) ([]byte, error) {
-	maxBytes := r.limits.MaxHeaderBytes
+	maxBytes := int64(r.limits.MaxHeaderBytes)
 	if h.end-h.body > maxBytes {
-		return buf, &container.Error{Offset: h.off, Detail: h.typ + " box larger than MaxHeaderBytes", Err: container.ErrLimit}
+		return buf, &container.Error{Offset: h.off, Reason: h.typ + " box larger than MaxHeaderBytes", Err: container.ErrLimit}
 	}
 	buf, err := r.src.Append(buf[:0], h.body, h.end-h.body, maxBytes)
 	if err != nil {
@@ -151,11 +152,11 @@ func (r *Reader) load(buf []byte, h header) ([]byte, error) {
 }
 
 func formatError(off int64, detail string) error {
-	return &container.Error{Offset: off, Detail: "mp4: " + detail, Err: container.ErrFormat}
+	return &container.Error{Offset: off, Reason: "mp4: " + detail, Err: container.ErrFormat}
 }
 
 func limitError(off int64, detail string) error {
-	return &container.Error{Offset: off, Detail: "mp4: " + detail, Err: container.ErrLimit}
+	return &container.Error{Offset: off, Reason: "mp4: " + detail, Err: container.ErrLimit}
 }
 
 // Tracks returns the tracks of the file.

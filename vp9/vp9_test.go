@@ -117,7 +117,7 @@ func TestCarriedState(t *testing.T) {
 	inter.segments = func(w *bitWriter) { w.put(2, 0) }
 	s.decode(inter.bytes())
 	if h.LoopFilter.RefDeltas != [4]int8{1, -5, -1, -1} || h.QIndex(2) != 10 || h.InterpolationFilter != vp9.EighttapSharp ||
-		h.ColorConfig.ColorSpace != vp9.CSBT709 || !h.UsePrevFrameMvs || h.RefFrameSignBias != 1<<vp9.AltrefFrame {
+		h.ColorConfig.ColorSpace != vp9.CSBT709 || !h.UsePrevFrameMVs || h.RefFrameSignBias != 1<<vp9.AltrefFrame {
 		t.Fatalf("carried: %+v", h)
 	}
 
@@ -138,7 +138,7 @@ func TestCarriedState(t *testing.T) {
 	inter.resilient = true
 	inter.context = 3
 	s.decode(inter.bytes())
-	if h.LoopFilter.RefDeltas != [4]int8{1, 0, -1, -1} || h.QIndex(2) != 40 || h.UsePrevFrameMvs ||
+	if h.LoopFilter.RefDeltas != [4]int8{1, 0, -1, -1} || h.QIndex(2) != 40 || h.UsePrevFrameMVs ||
 		h.FrameContextIdx != 3 || h.LoadContextIdx() != 0 || !h.FrameParallelDecodingMode {
 		t.Fatalf("reset: %+v", h)
 	}
@@ -157,7 +157,7 @@ func TestSlots(t *testing.T) {
 		t.Fatalf("%+v %+v", s.pic, s.done)
 	}
 	s.decode(showExisting(1))
-	if len(s.pic.Output) != 1 || s.pic.Output[0].Slot != 1 || !s.pic.Output[0].ShowExisting || len(s.done.Output) != 0 {
+	if !s.pic.Skip || s.pic.Slot != -1 || s.done.Slot != -1 || s.done.Held || len(s.pic.Output) != 1 || s.pic.Output[0].Slot != 1 || !s.pic.Output[0].ShowExisting || len(s.done.Output) != 0 {
 		t.Fatalf("%+v", s.pic)
 	}
 	// The last user of slot 0 goes.
@@ -193,7 +193,7 @@ func TestMissingReferences(t *testing.T) {
 	if s.pic.MissingRefs != 2 || !s.pic.Broken || len(s.pic.NonExisting) != 1 || s.pic.NameSlots != [3]int{0, 1, 1} || s.pic.Slot != 2 {
 		t.Fatalf("%+v", s.pic)
 	}
-	if info, ok := s.tr.Slot(1); !ok || !info.NonExisting || info.FrameWidth != 64 {
+	if info := s.tr.Slot(1); !info.Occupied || !info.NonExisting || info.FrameWidth != 64 {
 		t.Fatalf("%+v", info)
 	}
 	taken.idx = [3]int{1, 1, 1}
@@ -267,4 +267,55 @@ func TestNoAllocations(t *testing.T) {
 	if n := testing.AllocsPerRun(100, run); n != 0 {
 		t.Fatal(n, "allocations")
 	}
+}
+
+func TestNewSizeAndSequence(t *testing.T) {
+	resized := func(f testFrame, width int) testFrame {
+		f.width, f.height = width, 64
+		return f
+	}
+	s := stream{t: t}
+	for i, c := range []struct {
+		frame          []byte
+		sequence, size bool
+	}{
+		{keyFrame(64, 64).bytes(), true, true},
+		{keyFrame(64, 64).bytes(), false, false},
+		{resized(interFrame(2), 96).bytes(), false, true},
+		{testFrame{hidden: true, intraOnly: true, width: 128, height: 64, refresh: 4}.bytes(), false, true},
+		{showExisting(0), false, false},
+		{keyFrame(96, 64).bytes(), true, true},
+	} {
+		s.decode(c.frame)
+		if s.pic.NewSequence != c.sequence || s.pic.NewSize != c.size {
+			t.Errorf("frame %d: NewSequence %v, NewSize %v", i, s.pic.NewSequence, s.pic.NewSize)
+		}
+	}
+}
+
+func TestResetAndFlush(t *testing.T) {
+	var p vp9.Parser
+	if err := p.AddConfig(vp9.Config{Profile: 2, BitDepth: 10, ChromaSubsampling: 1}); err != nil {
+		t.Fatal(err)
+	}
+	p.Reset()
+	var f vp9.Frame
+	// An inter frame codes no colour configuration: it has the record's.
+	if err := p.Parse(vp9.CodedFrame{Data: resizedInter().bytes()}, &f); err != nil {
+		t.Fatal(err)
+	}
+	if f.Header.ColorConfig.BitDepth != 10 {
+		t.Errorf("bit depth %d after Reset, want the record's 10", f.Header.ColorConfig.BitDepth)
+	}
+	s := stream{t: t}
+	s.decode(keyFrame(64, 64).bytes())
+	if out := s.tr.Flush(nil); len(out) != 0 || s.tr.NumSlots() != 0 || s.tr.Slot(0).Occupied {
+		t.Fatal("Flush left pictures")
+	}
+}
+
+func resizedInter() testFrame {
+	f := interFrame(1)
+	f.profile, f.width, f.height = 2, 64, 64
+	return f
 }

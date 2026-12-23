@@ -2,11 +2,11 @@ package h265
 
 import "recursiveai.org/go/onemedia/internal/bits"
 
-// ScalingListData is scaling_list_data() (clause 7.3.4) with prediction
+// ScalingLists is scaling_list_data() (clause 7.3.4) with prediction
 // resolved. The first index is sizeId (4x4, 8x8, 16x16, 32x32) and the second
 // matrixId (intra Y, Cb, Cr, then inter); for 32x32 only matrices 0 and 3 are
 // coded.
-type ScalingListData struct {
+type ScalingLists struct {
 	PredModeFlag      [4][6]bool  // scaling_list_pred_mode_flag
 	PredMatrixIDDelta [4][6]uint8 // scaling_list_pred_matrix_id_delta
 	DCCoefMinus8      [2][6]int16 // scaling_list_dc_coef_minus8, inferred values filled in
@@ -15,9 +15,9 @@ type ScalingListData struct {
 	List [4][6][64]uint8
 }
 
-// ScalingMatrices are the scaling lists in effect for a picture, in the
+// ScalingMatrix is the scaling lists in effect for a picture, in the
 // layout decoding interfaces take.
-type ScalingMatrices struct {
+type ScalingMatrix struct {
 	List4x4   [6][16]uint8
 	List8x8   [6][64]uint8
 	List16x16 [6][64]uint8
@@ -56,8 +56,8 @@ func defaultList(sizeID, matrixID int) (l [64]uint8) {
 }
 
 // defaults sets the lists of Tables 7-5 and 7-6.
-func (s *ScalingListData) defaults() {
-	*s = ScalingListData{}
+func (s *ScalingLists) defaults() {
+	*s = ScalingLists{}
 	for size := range 4 {
 		for m := range 6 {
 			s.List[size][m] = defaultList(size, m)
@@ -70,7 +70,7 @@ func (s *ScalingListData) defaults() {
 	}
 }
 
-func (s *ScalingListData) parse(r *bits.Reader) {
+func (s *ScalingLists) parse(r *bits.Reader) {
 	s.defaults()
 	for size := 0; size < 4; size++ {
 		step := 1
@@ -108,8 +108,27 @@ func (s *ScalingListData) parse(r *bits.Reader) {
 	}
 }
 
-func (s *ScalingListData) matrices() ScalingMatrices {
-	var out ScalingMatrices
+func flatMatrix() (m ScalingMatrix) {
+	for i := range 6 {
+		for j := range m.List4x4[i] {
+			m.List4x4[i][j] = 16
+		}
+		for j := range m.List8x8[i] {
+			m.List8x8[i][j], m.List16x16[i][j] = 16, 16
+		}
+		m.DC16x16[i] = 16
+	}
+	for i := range 2 {
+		for j := range m.List32x32[i] {
+			m.List32x32[i][j] = 16
+		}
+		m.DC32x32[i] = 16
+	}
+	return m
+}
+
+func (s *ScalingLists) matrix() ScalingMatrix {
+	var out ScalingMatrix
 	for m := range 6 {
 		copy(out.List4x4[m][:], s.List[0][m][:16])
 		out.List8x8[m] = s.List[1][m]
@@ -139,9 +158,9 @@ func diagonal(n int) []int {
 	return out
 }
 
-// Raster returns the matrices with each list in raster order, row by row,
+// Raster returns the lists with each list in raster order, row by row,
 // instead of the coded order.
-func (m *ScalingMatrices) Raster() ScalingMatrices {
+func (m *ScalingMatrix) Raster() ScalingMatrix {
 	out := *m
 	for id := range 6 {
 		for i, p := range diag4 {
