@@ -172,7 +172,9 @@ type FrameHeader struct {
 	RefreshFrameFlags uint8               // bit i: the frame is stored in entry i
 	RefFrameIdx       [RefsPerFrame]uint8 // entries of Last, Golden and Altref
 	// RefFrameSignBias is ref_frame_sign_bias as coded, bit n for reference
-	// name n; 0 on intra frames.
+	// name n; 0 on intra frames. An error resilient inter frame codes it, and
+	// setup_past_independence() (clause 7.2) then sets it to 0, so a decoder
+	// takes [FrameHeader.SignBias], not this field.
 	RefFrameSignBias uint8
 	// SizeFromRef is the i, 0 to 2, whose found_ref gave the frame the size of
 	// reference RefFrameIdx[i], or -1 if the size is coded.
@@ -223,8 +225,17 @@ func (h *FrameHeader) IsIntra() bool { return h.FrameType == KeyFrame || h.Intra
 // it is intra or error resilient.
 func (h *FrameHeader) PastIndependent() bool { return h.IsIntra() || h.ErrorResilientMode }
 
+// SignBias is ref_frame_sign_bias as the frame is decoded with it, bit n for
+// reference name n: 0 after setup_past_independence(), else RefFrameSignBias.
+func (h *FrameHeader) SignBias() uint8 {
+	if h.PastIndependent() {
+		return 0
+	}
+	return h.RefFrameSignBias
+}
+
 // LoadContextIdx is frame_context_idx as the frame's probabilities are loaded
-// from: 0 after setup_past_independence(), else FrameContextIdx. The coded
+// from and saved to: 0 after setup_past_independence(), else FrameContextIdx. The coded
 // value still names the context that ResetFrameContext 2 resets.
 func (h *FrameHeader) LoadContextIdx() uint8 {
 	if h.PastIndependent() {
@@ -292,7 +303,10 @@ func (h *FrameHeader) Quantizers(segment int) Quantizers {
 
 // FilterLevels is LvlLookup[segment] of the loop filter frame init process
 // (clause 8.8.1), indexed by reference name and then mode_deltas entry. A block
-// of IntraFrame has only mode 0; its mode 1 holds the same level.
+// of IntraFrame has only mode 0; its mode 1 holds the same level. The deltas
+// are scaled by the frame's loop_filter_level, whatever the segment's level.
+// The loop filter runs only if that Level is not 0 (clause 8.1): a frame of
+// level 0 is not filtered, whatever a segment gives here.
 func (h *FrameHeader) FilterLevels(segment int) (levels [MaxRefFrames][2]uint8) {
 	f, s := &h.LoopFilter, &h.Segmentation
 	seg := int(f.Level)
@@ -303,7 +317,7 @@ func (h *FrameHeader) FilterLevels(segment int) (levels [MaxRefFrames][2]uint8) 
 		}
 		seg = clip(v, 63)
 	}
-	shift := seg >> 5
+	shift := f.Level >> 5 // nShift
 	for ref := range levels {
 		for mode := range levels[ref] {
 			v := seg
