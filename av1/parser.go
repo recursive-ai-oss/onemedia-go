@@ -93,7 +93,7 @@ func (p *Parser) sequence(payload []byte) error {
 // metadata (see [ParseMetadata]), tile lists, reserved types and units of
 // layers outside the operating point are ignored, as are redundant copies of a
 // frame header. A frame left incomplete when the next one starts is dropped,
-// and changes no reference.
+// and refreshes no entry; what its header told of lost references is kept.
 //
 // After an error the frame in progress is dropped and parsing may continue
 // with the next unit.
@@ -148,6 +148,9 @@ func (p *Parser) frame(o OBU, f *Frame) (bool, error) {
 		}
 		r.Align() // byte_alignment()
 	}
+	if !f.Header.ShowExistingFrame {
+		p.lose(f.Sequence, &f.Header)
+	}
 	n := len(o.Data)
 	if o.Type == OBUFrame {
 		n = r.Pos() / 8
@@ -162,6 +165,26 @@ func (p *Parser) frame(o OBU, f *Frame) (bool, error) {
 		return p.tileGroup(o.Data[n:], o.PayloadOffset+n, f)
 	}
 	return false, nil
+}
+
+// lose keeps what a header has told of lost references (clauses 5.9.2 and
+// 5.9.4): an entry it found unusable has RefValid 0 until a frame refreshes it,
+// for the later headers too, and an entry whose ref_order_hint differed takes
+// that order hint, as the frame it should hold is the one later headers count
+// from. A shown key frame replaces every entry, and only once it is whole.
+func (p *Parser) lose(s *SequenceHeader, h *FrameHeader) {
+	if h.FrameType == KeyFrame && h.ShowFrame {
+		return
+	}
+	sent := h.ErrorResilientMode && s.EnableOrderHint && (!h.IsIntra() || h.RefreshFrameFlags != allFrames)
+	for i := range p.refs {
+		if h.ValidRefs>>i&1 == 0 {
+			p.refs[i].valid = false
+		}
+		if sent {
+			p.refs[i].orderHint = h.RefOrderHint[i]
+		}
+	}
 }
 
 // tileGroup reads tile_group_obu() of clause 5.11.1, without decoding tiles.
