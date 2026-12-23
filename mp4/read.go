@@ -291,6 +291,7 @@ func (r *Reader) fill(i int, s *sample, data []byte, p *container.Packet) {
 
 // point is a sample to resume at.
 type point struct {
+	ok       bool
 	fragment int64
 	lane     lane    // before the sample
 	dts      []int64 // at the start of the fragment
@@ -298,11 +299,15 @@ type point struct {
 
 // scan passes the samples of every selected track in turn, from the start,
 // until each is beyond t or ends. visit gets each sample with the means to save
-// its place.
-func (r *Reader) scan(t time.Duration, visit func(i int, ordinal int64, s *sample, pts time.Duration, save func() *point)) error {
+// its place in a point, whose array it reuses.
+func (r *Reader) scan(t time.Duration, visit func(i int, ordinal int64, s *sample, pts time.Duration, save func(*point))) error {
 	r.rewind()
 	passed := make([]bool, len(r.lanes))
 	var spent int64
+	var before lane
+	save := func(p *point) {
+		*p = point{true, r.fragment, before, append(p.dts[:0], r.startDTS...)}
+	}
 	for {
 		for i := range r.lanes {
 			if !r.selected(i) {
@@ -310,7 +315,7 @@ func (r *Reader) scan(t time.Duration, visit func(i int, ordinal int64, s *sampl
 			}
 			tr, ct := r.parsed[i], &r.tracks[i]
 			for !passed[i] {
-				before := r.lanes[i]
+				before = r.lanes[i]
 				if !r.peek(i) {
 					break
 				}
@@ -321,9 +326,7 @@ func (r *Reader) scan(t time.Duration, visit func(i int, ordinal int64, s *sampl
 				}
 				cts := s.dts + s.cto
 				seg := tr.segment(cts)
-				visit(i, l.seen, s, ct.Timebase.Duration(cts+seg.shift), func() *point {
-					return &point{r.fragment, before, append([]int64(nil), r.startDTS...)}
-				})
+				visit(i, l.seen, s, ct.Timebase.Duration(cts+seg.shift), save)
 				l.have = false
 				l.seen++
 				// No later sample can be composed before this.
@@ -361,11 +364,11 @@ func (r *Reader) Seek(t time.Duration) error {
 		return err
 	}
 	type state struct {
-		from           *point
+		from           point
 		holding, early int64 // ordinals of the packet holding t and of the frames pre-roll
 	}
 	states := make([]state, len(r.lanes))
-	err := r.scan(t, func(i int, ordinal int64, s *sample, pts time.Duration, save func() *point) {
+	err := r.scan(t, func(i int, ordinal int64, s *sample, pts time.Duration, save func(*point)) {
 		st, ct := &states[i], &r.tracks[i]
 		early := t
 		if n := r.preroll[i].frames; n > 0 && ct.Audio.SampleRate > 0 {
@@ -378,14 +381,14 @@ func (r *Reader) Seek(t time.Duration) error {
 			st.early = ordinal
 		}
 		switch {
-		case st.from == nil:
-			st.from = save() // where to start when nothing better turns up
+		case !st.from.ok:
+			save(&st.from) // where to start when nothing better turns up
 		case ct.Kind == container.KindVideo:
 			if s.key && pts <= t {
-				st.from = save()
+				save(&st.from)
 			}
 		case pts <= early:
-			st.from = save()
+			save(&st.from)
 		}
 	})
 	if err != nil {
@@ -401,9 +404,9 @@ func (r *Reader) Seek(t time.Duration) error {
 		}
 	}
 	if again {
-		err := r.scan(t, func(i int, ordinal int64, _ *sample, _ time.Duration, save func() *point) {
+		err := r.scan(t, func(i int, ordinal int64, _ *sample, _ time.Duration, save func(*point)) {
 			if r.preroll[i].packets > 0 && ordinal == states[i].early {
-				states[i].from = save()
+				save(&states[i].from)
 			}
 		})
 		if err != nil {
@@ -413,9 +416,9 @@ func (r *Reader) Seek(t time.Duration) error {
 
 	r.rewind()
 	var first *point
-	for _, st := range states {
-		if st.from != nil && (first == nil || st.from.fragment < first.fragment) {
-			first = st.from
+	for i := range states {
+		if from := &states[i].from; from.ok && (first == nil || from.fragment < first.fragment) {
+			first = from
 		}
 	}
 	r.target, r.sought = t, true
@@ -429,13 +432,13 @@ func (r *Reader) Seek(t time.Duration) error {
 		copy(r.dts, first.dts)
 		r.nextBox = first.fragment
 	}
-	for i, st := range states {
-		switch {
-		case st.from == nil:
-		case st.from.fragment == first.fragment && first.fragment < 0:
-			r.lanes[i] = st.from.lane
+	for i := range states {
+		switch from := &states[i].from; {
+		case !from.ok:
+		case from.fragment == first.fragment && first.fragment < 0:
+			r.lanes[i] = from.lane
 		default:
-			r.pending[i] = st.from
+			r.pending[i] = from
 			if first.fragment < 0 {
 				r.lanes[i] = lane{run: -1, end: true}
 			}
