@@ -244,6 +244,18 @@ func (p *PPS) check(s *SPS) error {
 	if p.InitQPMinus26 < -(26 + 6*s.BitDepthLumaMinus8) {
 		return formatError("init_qp_minus26 of %d", p.InitQPMinus26)
 	}
+	if p.Log2ParallelMergeLevelMinus2 > s.CtbLog2SizeY()-2 {
+		return formatError("log2_parallel_merge_level_minus2 of %d", p.Log2ParallelMergeLevelMinus2)
+	}
+	// Clause 7.4.3.3.2; the elements are 0 without the range extension.
+	e := &p.RangeExtension
+	maxTb := s.Log2MinLumaTransformBlockSizeMinus2 + 2 + s.Log2DiffMaxMinLumaTransformBlockSize
+	if e.Log2MaxTransformSkipBlockSizeMinus2 > maxTb-2 ||
+		e.DiffCUChromaQPOffsetDepth > s.Log2DiffMaxMinLumaCodingBlockSize ||
+		e.Log2SAOOffsetScaleLuma > max(0, s.BitDepthLuma()-10) ||
+		e.Log2SAOOffsetScaleChroma > max(0, s.BitDepthChroma()-10) {
+		return formatError("range extension values out of range")
+	}
 	if !p.TilesEnabled {
 		return nil
 	}

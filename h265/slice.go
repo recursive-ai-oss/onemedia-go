@@ -457,9 +457,9 @@ func (h *SliceHeader) parseIndependent(r *bits.Reader) error {
 		h.SliceCrQPOffset = int(r.SERange(-12, 12))
 	}
 	if pps.SCCExtension.SliceActQPOffsetsPresent {
-		h.SliceActYQPOffset = int(r.SERange(-24, 24))
-		h.SliceActCbQPOffset = int(r.SERange(-24, 24))
-		h.SliceActCrQPOffset = int(r.SERange(-24, 24))
+		h.SliceActYQPOffset = int(r.SERange(-12, 12))
+		h.SliceActCbQPOffset = int(r.SERange(-12, 12))
+		h.SliceActCrQPOffset = int(r.SERange(-12, 12))
 	}
 	if pps.RangeExtension.ChromaQPOffsetListEnabled {
 		h.CUChromaQPOffsetEnabled = r.Flag()

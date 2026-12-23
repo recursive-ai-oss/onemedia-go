@@ -46,6 +46,9 @@ type HRDCPB struct {
 // Without the common part, h holds that of the structure before.
 func (h *HRDParameters) parse(r *bits.Reader, common bool, maxSub int) {
 	if common {
+		// Nothing of the structure before carries over: clause E.3.2 infers
+		// what is absent here.
+		*h = HRDParameters{}
 		h.NALHRDParametersPresent = r.Flag()
 		h.VCLHRDParametersPresent = r.Flag()
 		// Clause E.3.2: the lengths are 24 bits when absent.
