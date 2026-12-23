@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"recursiveai.org/go/onemedia"
+	"recursiveai.org/go/onemedia/av1"
 	"recursiveai.org/go/onemedia/h264"
 	"recursiveai.org/go/onemedia/h265"
 	"recursiveai.org/go/onemedia/vp9"
@@ -24,7 +25,7 @@ var Streams = []Stream{
 	{"h264-1080p", "headers-h264.mp4", parseH264},
 	{"h265-1080p", "headers-h265.mp4", parseH265},
 	{"vp9-1080p", "headers-vp9.webm", parseVP9},
-	// {"av1-1080p", "headers-av1.mp4", parseAV1}, once package av1 is here.
+	{"av1-1080p", "headers-av1.mp4", parseAV1},
 }
 
 // VideoPackets takes the video track out of a file.
@@ -211,5 +212,50 @@ func parseVP9(config []byte, packets [][]byte) (pictures, shown int, err error) 
 			shown += len(done.Output)
 		}
 	}
+	return pictures, shown, nil
+}
+
+func parseAV1(config []byte, packets [][]byte) (pictures, shown int, err error) {
+	var (
+		parser  av1.Parser
+		tracker av1.Tracker
+		obus    []av1.OBU
+		frame   av1.Frame
+		picture av1.Picture
+		done    av1.Done
+	)
+	c, err := av1.ParseConfig(config)
+	if err == nil {
+		err = parser.AddConfig(c)
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, packet := range packets {
+		if obus, err = av1.AppendOBUs(obus[:0], packet); err != nil {
+			return pictures, shown, err
+		}
+		for _, o := range obus {
+			complete, err := parser.Parse(o, &frame)
+			if err == nil && complete {
+				err = tracker.Begin(&frame, &picture)
+			}
+			if err != nil {
+				return pictures, shown, err
+			}
+			if !complete {
+				continue
+			}
+			shown += len(picture.Output)
+			if !picture.Skip {
+				pictures++
+			}
+			if err = tracker.End(&done); err != nil {
+				return pictures, shown, err
+			}
+			shown += len(done.Output)
+		}
+	}
+	shown += len(tracker.Flush(nil))
 	return pictures, shown, nil
 }

@@ -28,8 +28,7 @@ ff -f lavfi -i $H -c:v libx264 -preset veryfast -g 120 -bf 3 -pix_fmt yuv420p he
 ff -f lavfi -i $H -c:v libx265 -preset ultrafast -x265-params log-level=error:pools=1:frame-threads=1 \
 	-g 120 -pix_fmt yuv420p headers-h265.mp4
 ff -f lavfi -i $H -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -g 120 -b:v 4M -pix_fmt yuv420p headers-vp9.webm
-# AV1, once the package is there:
-# ff -f lavfi -i $H -c:v libsvtav1 -preset 10 -g 120 -pix_fmt yuv420p headers-av1.mp4
+ff -f lavfi -i $H -c:v libsvtav1 -preset 10 -g 120 -pix_fmt yuv420p headers-av1.mp4
 
 for f in mp4-*.mp4 *.mkv webm-*.webm; do
 	ffprobe -v error -show_data_hash MD5 -show_entries packet=stream_index,pts_time,size,flags,data_hash \

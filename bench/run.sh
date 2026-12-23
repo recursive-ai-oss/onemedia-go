@@ -20,7 +20,7 @@ shift $((OPTIND - 1))
 # so that a long run can be made in pieces.
 if [ $# = 0 ]; then
 	rm -rf out
-	set -- ^mp4- ^mkv- ^webm- ^h264- ^h265- ^vp9-
+	set -- ^mp4- ^mkv- ^webm- ^h264- ^h265- ^vp9- ^av1-
 fi
 GO=${GO:-go}
 [ -f "${BENCH_DATA:-data}/complete" ] || ./gen.sh "${BENCH_DATA:-data}"
