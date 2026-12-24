@@ -558,3 +558,69 @@ func TestOrderCountType2(t *testing.T) {
 	s.poc(ps{name: "E", typ: SliceP, fn: 1, mmco: mmco(restart())}, 34, 34)
 	s.poc(ps{name: "F", typ: SliceP, fn: 1}, 2, 2)
 }
+
+// Order count type 1 with a long cycle, through gaps in frame_num: every frame
+// made up has the count of clause 8.2.1.2, worked here by walking the cycle.
+func TestOrderCountType1LongCycleGaps(t *testing.T) {
+	s := newSim(t, 4)
+	s.sps.PicOrderCntType, s.sps.GapsInFrameNumValueAllowed = 1, true
+	s.sps.OffsetForRefFrame = make([]int32, 255)
+	for i := range s.sps.OffsetForRefFrame {
+		s.sps.OffsetForRefFrame[i] = int32(i%7 - 2)
+	}
+	count := func(absFrameNum int) (sum int32) {
+		for i := range absFrameNum {
+			sum += s.sps.OffsetForRefFrame[i%255]
+		}
+		return sum
+	}
+	s.decode(ps{name: "A", typ: SliceI, idr: true})
+	made := 0
+	// MaxFrameNum is 16: each picture skips nine values, so absFrameNum passes
+	// the length of the cycle more than once.
+	for abs := 10; abs < 700; abs += 10 {
+		p := ps{name: "P", typ: SliceP, fn: uint32(abs % 16)}
+		s.poc(p, count(abs), count(abs))
+		for _, i := range s.pic.NonExisting {
+			q := s.tr.Slot(i)
+			if !q.Occupied {
+				continue // the picture itself has pushed it out
+			}
+			n := abs - int((p.fn-q.FrameNum)&15)
+			if q.TopOrderCnt != count(n) || q.BottomOrderCnt != count(n) {
+				t.Fatalf("frame %d: order counts %d/%d, want %d", n, q.TopOrderCnt, q.BottomOrderCnt, count(n))
+			}
+			made++
+		}
+	}
+	if made < 150 {
+		t.Errorf("%d frames made up", made)
+	}
+
+	h := s.header(ps{typ: SliceP, fn: 5})
+	if n := testing.AllocsPerRun(20, func() {
+		h.FrameNum = (h.FrameNum + 10) % 16
+		if s.tr.Begin(h, &s.pic) != nil || s.tr.End(&s.done) != nil {
+			t.Fatal("picture refused")
+		}
+	}); n != 0 {
+		t.Errorf("%v allocations for a picture after a gap", n)
+	}
+}
+
+// The cycle is summed once for a picture: the frames of a gap take their counts
+// from those sums and do not walk offset_for_ref_frame again.
+func TestGapDoesNotWalkTheCycle(t *testing.T) {
+	sps := &SPS{PicOrderCntType: 1, GapsInFrameNumValueAllowed: true, MaxNumRefFrames: 4}
+	tr := Tracker{dpbSize: 4}
+	var p Picture
+	// The set has no cycle of its own here, so only the sums can give one.
+	tr.gap(sps, 3, cycleSums(nil, []int32{2, 4}), &p)
+	var got []int32
+	for _, i := range p.NonExisting {
+		got = append(got, tr.Slot(i).TopOrderCnt)
+	}
+	if slices.Sort(got); !slices.Equal(got, []int32{2, 6}) {
+		t.Errorf("order counts %v, want [2 6]", got)
+	}
+}

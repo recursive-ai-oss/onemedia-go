@@ -312,6 +312,10 @@ func (t *Tracker) Begin(h *SliceHeader, p *Picture) error {
 		}
 	}
 	mmco5 := h.HasMMCO5()
+	// The running sums of the reference frame cycle, taken once: a gap in
+	// frame_num counts the order of many frames from them.
+	var cycleBuf [255]int64
+	sums := cycleSums(cycleBuf[:0], s.OffsetForRefFrame)
 	seq := sequence{
 		profile: s.ProfileIDC, level: s.LevelIDC,
 		chroma: s.ChromaFormatIDC, separatePlanes: s.SeparateColourPlane,
@@ -369,7 +373,7 @@ func (t *Tracker) Begin(h *SliceHeader, p *Picture) error {
 				t.recovery.target = (h.FrameNum + t.recoveryPoint.RecoveryFrameCnt%s.MaxFrameNum()) % s.MaxFrameNum()
 			}
 		default:
-			t.gap(s, h.FrameNum, p)
+			t.gap(s, h.FrameNum, sums, p)
 		}
 	}
 	t.haveRecoveryPoint = false
@@ -381,7 +385,7 @@ func (t *Tracker) Begin(h *SliceHeader, p *Picture) error {
 		lost: p.MissingFrames}
 	c.nmmco = copy(c.mmco[:], h.MemoryManagement)
 
-	t.orderCounts(h)
+	t.orderCounts(h, sums)
 	if second {
 		first := &t.slots[t.pending]
 		c.slot = t.pending
@@ -459,9 +463,20 @@ func (c *current) orderCnt() int32 {
 	return min(c.top, c.bottom)
 }
 
-// orderCounts is clause 8.2.1. Arithmetic that a conforming stream cannot
-// drive out of 32 bits wraps.
-func (t *Tracker) orderCounts(h *SliceHeader) {
+// cycleSums appends to dst, for each entry of offset_for_ref_frame, the sum of
+// the entries up to and including it.
+func cycleSums(dst []int64, offsets []int32) []int64 {
+	var sum int64
+	for _, v := range offsets {
+		sum += int64(v)
+		dst = append(dst, sum)
+	}
+	return dst
+}
+
+// orderCounts is clause 8.2.1, with the cycleSums of the sequence. Arithmetic
+// that a conforming stream cannot drive out of 32 bits wraps.
+func (t *Tracker) orderCounts(h *SliceHeader, sums []int64) {
 	s, c := h.SPS, &t.cur
 	var top, bottom int64
 	if !h.IDR() {
@@ -492,7 +507,7 @@ func (t *Tracker) orderCounts(h *SliceHeader) {
 			bottom = top + int64(h.DeltaPicOrderCntBottom)
 		}
 	case 1:
-		n := int64(len(s.OffsetForRefFrame))
+		n := int64(len(sums))
 		var abs, expected int64
 		if n != 0 {
 			abs = c.offset + int64(h.FrameNum)
@@ -501,14 +516,7 @@ func (t *Tracker) orderCounts(h *SliceHeader) {
 			abs--
 		}
 		if abs > 0 {
-			var cycle int64
-			for i, v := range s.OffsetForRefFrame {
-				cycle += int64(v)
-				if int64(i) <= (abs-1)%n {
-					expected += int64(v)
-				}
-			}
-			expected += (abs - 1) / n * cycle
+			expected = (abs-1)/n*sums[n-1] + sums[(abs-1)%n]
 		}
 		if !c.reference {
 			expected += int64(s.OffsetForNonRefPic)
@@ -540,7 +548,7 @@ func (t *Tracker) orderCounts(h *SliceHeader) {
 }
 
 // gap is clauses 8.2.5.2 and C.4.2: frame_num skipped values.
-func (t *Tracker) gap(s *SPS, frameNum uint32, p *Picture) {
+func (t *Tracker) gap(s *SPS, frameNum uint32, sums []int64, p *Picture) {
 	m := s.MaxFrameNum()
 	prev := t.prevRefFrameNum % m
 	if frameNum == prev || frameNum == (prev+1)%m {
@@ -557,10 +565,13 @@ func (t *Tracker) gap(s *SPS, frameNum uint32, p *Picture) {
 	// only the last ones.
 	maxRefs := max(s.MaxNumRefFrames, 1)
 	n := min(missing, t.dpbSize+maxRefs+1)
+	// The current picture and a slice header of each frame made up differ only
+	// in frame_num, and both are large: they are set up once.
+	t.cur = current{maxFrameNum: m, maxRefs: maxRefs, fields: BothFields, reference: true}
+	h := SliceHeader{NALRefIDC: 1, NALType: NALSlice, SPS: s}
 	for k := n; k > 0; k-- {
 		num := (frameNum - uint32(k)) & (m - 1)
-		c := current{frameNum: num, maxFrameNum: m, maxRefs: maxRefs, fields: BothFields, reference: true}
-		t.cur = c
+		t.cur.frameNum, h.FrameNum = num, num
 		t.slidingWindow(-1, &p.Freed)
 		i := t.freeFrame(&p.Output, &p.Freed)
 		t.age++
@@ -571,8 +582,7 @@ func (t *Tracker) gap(s *SPS, frameNum uint32, p *Picture) {
 		}
 		t.prevFrameNum, t.prevRefFrameNum = num, num
 		if s.PicOrderCntType != 0 {
-			h := SliceHeader{NALRefIDC: 1, NALType: NALSlice, SPS: s, FrameNum: num}
-			t.orderCounts(&h)
+			t.orderCounts(&h, sums)
 			q.TopOrderCnt, q.BottomOrderCnt = t.cur.top, t.cur.bottom
 		}
 	}
