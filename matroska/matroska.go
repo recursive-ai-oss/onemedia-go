@@ -30,8 +30,11 @@ type Reader struct {
 	cuesAt           int64 // the Cues element, 0 when none is known
 	cues             []cue
 	cuesDone         bool
-	maxDelay         int64 // the largest codec delay, in nanoseconds
-	search           []byte
+	maxDelay         int64  // the largest codec delay, in nanoseconds
+	search           []byte // the last bytes searched for a cluster,
+	searchAt         int64  // read from here,
+	searchLen        int    // this many of them
+	covered          int64  // bytes the current Seek has searched and scanned
 
 	cur     cursor
 	blk     block

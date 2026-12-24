@@ -108,6 +108,17 @@ func (r *Reader) loadCues() error {
 	return nil
 }
 
+// goBackBudget is how many times the size of the clusters a Seek may search and
+// scan while it looks further and further back, goBackFloor bytes aside. After
+// that it reads from the first cluster, once, so that its work follows the size
+// of the file however many places the cues or the cluster times suggest.
+// Ordinary files stay well within it: there each attempt goes about twice as far
+// back as the one before.
+const (
+	goBackBudget = 2
+	goBackFloor  = 64 << 10
+)
+
 // startAt returns a cluster from which to look for the packets at raw block
 // time limit, and whether it is the first. Each attempt after the first goes
 // further back.
@@ -174,6 +185,7 @@ type seeking struct {
 // t.
 func (r *Reader) scan(start cursor, t time.Duration, states []seeking, required []bool) error {
 	c := start
+	defer func() { r.covered += c.pos - start.pos }()
 	var b block
 	left := 0
 	for _, need := range required {
@@ -290,10 +302,14 @@ func (r *Reader) Seek(t time.Duration) error {
 
 	states := make([]seeking, n)
 	from := make([]mark, n)
+	r.covered = 0
 	for attempt := 0; ; attempt++ {
-		start, first, err := r.startAt(limit, attempt)
-		if err != nil {
-			return err
+		start, first := cursor{pos: r.first}, true
+		if r.covered <= goBackBudget*(r.segEnd-r.first)+goBackFloor {
+			var err error
+			if start, first, err = r.startAt(limit, attempt); err != nil {
+				return err
+			}
 		}
 		for i := range states {
 			states[i] = seeking{recent: states[i].recent[:0]}

@@ -42,6 +42,11 @@ type block struct {
 	elapsed int64 // nanoseconds of the frames before next
 	passed  int64 // audio frames they decode to
 	last    int   // block size of the Vorbis packet before next; 0 at the start
+
+	// after[k] is the audio frames that frames k and later decode to, filled
+	// in once per block, and only for one with padding at its end.
+	after  [256]int64
+	totted bool
 }
 
 // place is a frame in file order.
@@ -416,6 +421,7 @@ func (r *Reader) parseBlock(c *cursor, b *block, off, end, limit int64) (bool, e
 		return false, nil
 	}
 	b.track, b.data, b.n, b.next, b.elapsed, b.passed, b.last = i, p, whole, 0, 0, 0, 0
+	b.totted = false
 	b.key, b.invisible = flags&0x80 != 0, flags&0x08 != 0
 	b.ns = scaled(c.ts+int64(rel), r.scale)
 	return true, nil
@@ -471,22 +477,31 @@ func (r *Reader) clusterTime(off int64) (int64, bool, error) {
 }
 
 // findCluster returns the first cluster starting in [from, to) and its time,
-// with offset -1 when there is none.
+// with offset -1 when there is none. It reads a little, then more the further it
+// has to look, and keeps the bytes, so that stepping over damage that lies close
+// together reads them once.
 func (r *Reader) findCluster(from, to int64) (int64, int64, error) {
 	const id = "\x1F\x43\xB6\x75"
 	if r.search == nil {
 		r.search = make([]byte, 32<<10)
 	}
-	for from < to {
-		n, err := r.src.ReadAt(r.search[:min(int64(len(r.search)), r.segEnd-from)], from)
-		if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
-			return -1, 0, fmt.Errorf("matroska: %w", err)
+	for size := int64(4 << 10); from < to; {
+		if from < r.searchAt || r.searchAt+int64(r.searchLen)-from < int64(len(id)) {
+			n, err := r.src.ReadAt(r.search[:min(size, r.segEnd-from)], from)
+			if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
+				r.searchLen = 0
+				return -1, 0, fmt.Errorf("matroska: %w", err)
+			}
+			r.searchAt, r.searchLen = from, n
+			r.covered += int64(n)
+			size = min(2*size, int64(len(r.search)))
+			if n < len(id) {
+				break
+			}
 		}
-		if n < len(id) {
-			break
-		}
-		for i := 0; i <= n-len(id) && from+int64(i) < to; i++ {
-			if r.search[i] != id[0] || string(r.search[i:i+len(id)]) != id {
+		b := r.search[from-r.searchAt : r.searchLen]
+		for i := 0; i <= len(b)-len(id) && from+int64(i) < to; i++ {
+			if b[i] != id[0] || string(b[i:i+len(id)]) != id {
 				continue
 			}
 			t, ok, err := r.clusterTime(from + int64(i))
@@ -497,7 +512,7 @@ func (r *Reader) findCluster(from, to int64) (int64, int64, error) {
 				return from + int64(i), t, nil
 			}
 		}
-		from += int64(n - len(id) + 1)
+		from += int64(len(b) - len(id) + 1)
 	}
 	return -1, 0, nil
 }
@@ -638,21 +653,13 @@ func (r *Reader) current(b *block) (f frame, err error) {
 		// The padding is at the end of the block: what the later frames do
 		// not cover falls on this one.
 		var later int64
-		last := f.blockSize
-		for k, off := b.next+1, f.off+f.size; k < b.n && later < maxTime; k++ {
-			d, err := r.decoded(t, off, b.sizes[k])
-			if err != nil {
-				return f, err
-			}
-			if d == 0 {
-				var ns int64
-				if ns, last, err = r.length(t, b, off, b.sizes[k], 0, last); err != nil {
+		if b.next+1 < b.n {
+			if !b.totted {
+				if err := r.total(t, b, &f); err != nil {
 					return f, err
 				}
-				d = framesOf(ns, t.rate)
 			}
-			later += d
-			off += b.sizes[k]
+			later = b.after[b.next+1]
 		}
 		end := max(framesOf(b.padding, t.rate)-later, 0)
 		if n > 0 {
@@ -669,6 +676,31 @@ func (r *Reader) current(b *block) (f frame, err error) {
 		f.skipStart += start
 	}
 	return f, nil
+}
+
+// total fills b.after for the frames that follow f, the frame b.next.
+func (r *Reader) total(t *track, b *block, f *frame) error {
+	last := f.blockSize
+	for k, off := b.next+1, f.off+f.size; k < b.n; k++ {
+		d, err := r.decoded(t, off, b.sizes[k])
+		if err != nil {
+			return err
+		}
+		if d == 0 {
+			var ns int64
+			if ns, last, err = r.length(t, b, off, b.sizes[k], 0, last); err != nil {
+				return err
+			}
+			d = framesOf(ns, t.rate)
+		}
+		b.after[k] = d
+		off += b.sizes[k]
+	}
+	for k := b.n - 2; k > b.next; k-- {
+		b.after[k] = min(b.after[k]+b.after[k+1], maxTime)
+	}
+	b.totted = true
+	return nil
 }
 
 // advance passes the frame f of the block.
