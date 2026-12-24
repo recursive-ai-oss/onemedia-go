@@ -383,3 +383,67 @@ func check(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+// counting adds up the bytes read from a file.
+type counting struct {
+	r     io.ReaderAt
+	bytes int
+}
+
+func (c *counting) ReadAt(p []byte, off int64) (int, error) {
+	n, err := c.r.ReadAt(p, off)
+	c.bytes += n
+	return n, err
+}
+
+// The samples read are held against the size of the file. ReadPacket checks
+// that size itself, so an overstated one does not raise the bound.
+func TestReadPacketOverstatedSize(t *testing.T) {
+	file := movie(trackSpec{id: 1, timescale: 1000, delta: 1, samples: names("", 200), perChunk: 1})
+	// Every sample 1000 bytes, and every chunk where the first one is.
+	copy(file[bytes.Index(file, []byte("stsz"))+8:], u32(1000))
+	at := bytes.Index(file, []byte("stco")) + 12
+	for i := 1; i < 200; i++ {
+		copy(file[at+4*i:at+4*i+4], file[at:])
+	}
+	r, err := mp4.Open(bytes.NewReader(file), 1<<40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := drain(r)
+	if bound := (len(file) + 64<<10) / 1000; !errors.Is(err, container.ErrFormat) || len(got) > bound {
+		t.Errorf("%d packets, %v; want at most %d and ErrFormat", len(got), err, bound)
+	}
+}
+
+// Small samples far apart, placed as if each read went on from the last, are
+// read for little more than they hold.
+func TestScatteredSamplesReadLittle(t *testing.T) {
+	const n, room = 2000, 1 << 20
+	file := movie(trackSpec{id: 1, timescale: 1000, delta: 1, samples: names("", n), perChunk: 1})
+	copy(file[bytes.Index(file, []byte("stsz"))+8:], u32(1))
+	// Each offset is twice the last read further on, then from the start again.
+	var offsets []int
+	for at, ahead := len(file)+8, 512; at+2*ahead+32<<10 < len(file)+room; ahead = min(2*ahead, 32<<10) {
+		offsets = append(offsets, at)
+		at += 2 * ahead
+	}
+	at := bytes.Index(file, []byte("stco")) + 12
+	for i := range n {
+		copy(file[at+4*i:], u32(offsets[i%len(offsets)]))
+	}
+	file = cat(file, box("free", make([]byte, room)))
+	c := &counting{r: bytes.NewReader(file)}
+	r, err := mp4.Open(c, int64(len(file)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.bytes = 0
+	got, err := drain(r)
+	if len(got) != n || err != io.EOF {
+		t.Fatal(len(got), err)
+	}
+	if bound := 16*n + 128<<10; c.bytes > bound {
+		t.Errorf("read %d bytes for %d samples of one byte, want at most %d", c.bytes, n, bound)
+	}
+}

@@ -169,6 +169,10 @@ func (r *Reader) ReadPacket(p *container.Packet) error {
 	if r.err != nil {
 		return r.err
 	}
+	// The sum of the samples is held against the size, so check it first.
+	if err := r.confirmSize(); err != nil {
+		return err
+	}
 	for {
 		best := -1
 		for i := range r.lanes {

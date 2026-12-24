@@ -38,7 +38,13 @@ type Reader struct {
 var _ container.Demuxer = (*Reader)(nil)
 
 // readAhead is the most read in one call when packets are read in turn.
-const readAhead = 32 << 10
+// Beyond what is asked for, no more than readAheadShare times the bytes handed
+// out are read, so that scattered samples cost what they hold and not a full
+// read each.
+const (
+	readAhead      = 32 << 10
+	readAheadShare = 8
+)
 
 func newWindow(src source.Source) *source.Window { return source.NewWindow(src, 512) }
 
@@ -141,6 +147,7 @@ func Open(ra io.ReaderAt, size int64, opts ...container.Option) (*Reader, error)
 		r.rewind()
 		// Only now: opening reads structure, not media.
 		r.win.ReadAhead(readAhead)
+		r.win.Earn(readAheadShare)
 		return r, nil
 	}
 }
@@ -251,6 +258,7 @@ func (r *Reader) confirmSize() error {
 	if src.Size() < r.src.Size() {
 		r.src, r.win = src, newWindow(src)
 		r.win.ReadAhead(readAhead)
+		r.win.Earn(readAheadShare)
 	}
 	r.confirmed = true
 	return nil
