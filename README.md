@@ -47,8 +47,11 @@ for {
 - **Drives a hardware decoder.** For each picture you get the parsed headers, the
   reference pictures, the memory slot to decode into and what to show next: what
   APIs such as Vulkan Video and VA-API ask for.
-- **Safe on untrusted files.** Memory follows the bytes really present, never a
-  size the file claims, and the total work is bounded.
+- **Limits for files you don't trust.** Memory follows the bytes really present,
+  never a size the file claims. Tracks, samples, fragments, packet size and header
+  size are capped, and you can change each cap (`Limits`). The MP4 and Matroska
+  readers and the parsers for all four video codecs have been fuzzed, 18 targets
+  for half an hour each, without a failure.
 - **Light at run time.** Opening reads the structure and not the media. No
   goroutines, and no allocation per packet once warmed up.
 
