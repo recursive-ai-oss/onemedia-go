@@ -406,6 +406,11 @@ func (r *Reader) parseBlock(c *cursor, b *block, off, end, limit int64) (bool, e
 		if rest%int64(count) != 0 {
 			return false, nil
 		}
+		// Several frames that share no bytes are no frames: the count alone
+		// would make packets out of nothing.
+		if rest == 0 && count > 1 {
+			return false, nil
+		}
 		for k := range count {
 			b.sizes[k] = rest / int64(count)
 		}

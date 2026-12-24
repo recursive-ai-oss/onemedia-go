@@ -35,6 +35,7 @@ type Reader struct {
 	searchAt         int64  // read from here,
 	searchLen        int    // this many of them
 	covered          int64  // bytes the current Seek has searched and scanned
+	scanned          int64  // and those of its last scan alone
 
 	cur     cursor
 	blk     block

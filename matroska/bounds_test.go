@@ -2,6 +2,8 @@ package matroska_test
 
 import (
 	"bytes"
+	"io"
+	"slices"
 	"testing"
 	"time"
 
@@ -126,5 +128,68 @@ func TestPaddingOfLacedBlockReadsOnce(t *testing.T) {
 		if got != want {
 			t.Errorf("frame %d: SkipEnd %d, want %d", i, got, want)
 		}
+	}
+}
+
+// Laced frames of a fixed size that share no bytes are not packets: there would
+// be 256 of them for a block of a few bytes. Other empty frames stay.
+func TestEmptyFixedLacing(t *testing.T) {
+	none := el(0xA3, blockData(1, 0, keyFlag, 4, make([]string, 256)...))
+	blocks := [][]byte{}
+	for range 100 {
+		blocks = append(blocks, none)
+	}
+	blocks = append(blocks,
+		el(0xA3, blockData(1, 0, keyFlag, 4, "ab", "cd")),
+		el(0xA0, el(0xA1, blockData(1, 0, 0, 4, make([]string, 256)...))),
+		el(0xA3, blockData(1, 0, keyFlag, 2, "", "x")),
+		el(0xA3, blockData(1, 0, keyFlag, 6, "y", "", "")),
+		simple(1, 0, keyFlag, ""),
+		el(0xA3, blockData(1, 0, keyFlag, 4, "")))
+	r, _ := openTally(t, movie([][]byte{audioTrack(1)}, [][]byte{cluster(0, blocks...)}, nil, nil))
+	var got []string
+	var p container.Packet
+	for {
+		err := r.ReadPacket(&p)
+		if err == io.EOF {
+			break
+		}
+		if err != nil || len(got) > 100 {
+			t.Fatal(len(got), err)
+		}
+		got = append(got, string(p.Data))
+	}
+	if want := []string{"ab", "cd", "", "x", "y", "", "", "", ""}; !slices.Equal(got, want) {
+		t.Errorf("packets %q, want %q", got, want)
+	}
+}
+
+// When each step back through the index has to scan all that follows, the Seek
+// soon reads from the first cluster instead: about two passes in all.
+func TestSeekScanCountsAgainstBudget(t *testing.T) {
+	// A video track without a block, so that no resume point is ever enough,
+	// and cues that name clusters ahead of the long one.
+	tracks := [][]byte{videoTrack(1, "V_VP8"), audioTrack(2)}
+	var clusters, long [][]byte
+	var times, to []int
+	for i := range 64 {
+		clusters = append(clusters, cluster(0))
+		times, to = append(times, i), append(to, i)
+	}
+	for range 500 {
+		long = append(long, simple(2, 0, keyFlag, string(make([]byte, 1000))))
+	}
+	data := movie(tracks, append(clusters, cluster(100, long...)), times, to)
+	r, c := openTally(t, data)
+	c.bytes = 0
+	if err := r.Seek(time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if bound := len(data)*5/2 + 128<<10; c.bytes > bound {
+		t.Errorf("Seek read %d bytes of a file of %d, want at most %d", c.bytes, len(data), bound)
+	}
+	var p container.Packet
+	if err := r.ReadPacket(&p); err != nil || p.Track != 2 || p.PTS != 100 {
+		t.Errorf("resumed at track %d, time %d: %v", p.Track, p.PTS, err)
 	}
 }
